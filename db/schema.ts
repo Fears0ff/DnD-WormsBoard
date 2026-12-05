@@ -58,6 +58,31 @@ export const appMeta = sqliteTable(
   (t) => [check("app_meta_singleton", sql`${t.id} = 1`)],
 );
 
+export const invites = sqliteTable(
+  "invites",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    code: text("code").notNull().unique(),
+    createdBy: integer("created_by")
+      .notNull()
+      .references(() => users.id),
+    maxUses: integer("max_uses").notNull().default(1),
+    uses: integer("uses").notNull().default(0),
+    revoked: integer("revoked", { mode: "boolean" }).notNull().default(false),
+    // Unix ms; NULL = never expires.
+    expiresAt: integer("expires_at"),
+    createdAt: createdAt(),
+    lastUsedAt: integer("last_used_at"),
+  },
+  (t) => [
+    index("invites_created_by_idx").on(t.createdBy),
+    check(
+      "invites_uses_bounds",
+      sql`${t.maxUses} >= 1 AND ${t.uses} >= 0 AND ${t.uses} <= ${t.maxUses}`,
+    ),
+  ],
+);
+
 export const mediaAssets = sqliteTable(
   "media_assets",
   {
@@ -378,6 +403,7 @@ export type WorldEntityRow = typeof worldEntities.$inferSelect;
 export type WorldPermissionRow = typeof worldPermissions.$inferSelect;
 
 export type UserRow = typeof users.$inferSelect;
+export type InviteRow = typeof invites.$inferSelect;
 export type CampaignRow = typeof campaigns.$inferSelect;
 export type BoardRow = typeof boards.$inferSelect;
 export type TokenRow = typeof tokens.$inferSelect;

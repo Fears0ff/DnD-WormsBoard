@@ -23,6 +23,7 @@ import type {
   NoteSharesInput,
 } from "@contracts/notes";
 import type { MediaAssetDto, UploadImageInput } from "@contracts/media";
+import type { InviteCreateInput, InviteDto } from "@contracts/invites";
 import type {
   CompendiumCopyInput,
   CompendiumCreateInput,
@@ -89,7 +90,12 @@ export interface ApiFacade {
     me: QueryHook<undefined, UserDto>;
     login: MutationHook<{ login: string; password: string }, UserDto>;
     register: MutationHook<
-      { login: string; password: string; displayName?: string },
+      {
+        login: string;
+        password: string;
+        displayName?: string;
+        inviteCode?: string;
+      },
       UserDto
     >;
     logout: MutationHook<undefined, unknown>;
@@ -97,6 +103,12 @@ export interface ApiFacade {
   users: {
     list: QueryHook<undefined, UserDto[]>;
     setGameRole: MutationHook<{ userId: number; gameRole: GameRole }, unknown>;
+    remove: MutationHook<{ id: number }, { removedId: number }>;
+  };
+  invites: {
+    list: QueryHook<undefined, InviteDto[]>;
+    create: MutationHook<InviteCreateInput | undefined, InviteDto>;
+    revoke: MutationHook<{ id: number }, unknown>;
   };
   game: {
     state: QueryHook<{ boardId?: number; campaignId?: number } | undefined, GameStateDto>;
@@ -173,6 +185,7 @@ void _facadeMatchesRouter;
 export const authMeKey = [["auth", "me"]] as const;
 export const gameStateKey = [["game", "state"]] as const;
 export const usersListKey = [["users", "list"]] as const;
+export const invitesListKey = [["invites", "list"]] as const;
 export const compendiumListKey = [["compendium", "list"]] as const;
 
 export function invalidateGameState(): void {
@@ -185,6 +198,10 @@ export function invalidateAuth(): void {
 
 export function invalidateUsers(): void {
   void queryClient.invalidateQueries({ queryKey: [...usersListKey] });
+}
+
+export function invalidateInvites(): void {
+  void queryClient.invalidateQueries({ queryKey: [...invitesListKey] });
 }
 
 interface TrpcErrorShape {

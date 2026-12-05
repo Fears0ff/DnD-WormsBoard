@@ -1,8 +1,10 @@
-import { Shield, Swords } from "lucide-react";
+import { Copy, KeyRound, Shield, Swords, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
-import { api, invalidateGameState, invalidateUsers, trpcErrorMessage } from "@/lib/api";
+import { api, invalidateGameState, invalidateInvites, invalidateUsers, trpcErrorMessage } from "@/lib/api";
 import type { GameRole, UserDto } from "@/lib/game-contract";
+import type { InviteDto } from "@contracts/invites";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -17,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
 import {
   Table,
   TableBody,
@@ -25,6 +28,25 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+
+function inviteStatus(invite: InviteDto): { label: string; active: boolean } {
+  if (invite.revoked) return { label: "Отозван", active: false };
+  if (invite.uses >= invite.maxUses) return { label: "Использован", active: false };
+  if (invite.expiresAt && new Date(invite.expiresAt).getTime() <= Date.now()) {
+    return { label: "Истёк", active: false };
+  }
+  return { label: "Активен", active: true };
+}
+
+function formatDate(iso: string | null): string {
+  if (!iso) return "бессрочно";
+  return new Date(iso).toLocaleString("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 export function UsersDialog({
   open,
@@ -39,7 +61,14 @@ export function UsersDialog({
     enabled: open,
     retry: 1,
   });
+  const invitesQuery = api.invites.list.useQuery(undefined, {
+    enabled: open,
+    retry: 1,
+  });
   const setRoleMutation = api.users.setGameRole.useMutation();
+  const removeUserMutation = api.users.remove.useMutation();
+  const createInviteMutation = api.invites.create.useMutation();
+  const revokeInviteMutation = api.invites.revoke.useMutation();
 
   const changeRole = (userId: number, gameRole: GameRole) => {
     setRoleMutation.mutate(
@@ -57,15 +86,70 @@ export function UsersDialog({
     );
   };
 
+  const removeUser = (u: UserDto) => {
+    if (!window.confirm(`Удалить пользователя «${u.displayName || u.login}»? Действие необратимо.`)) {
+      return;
+    }
+    removeUserMutation.mutate(
+      { id: u.id },
+      {
+        onSuccess: () => {
+          toast.success(`Пользователь «${u.displayName || u.login}» удалён`);
+          invalidateUsers();
+          invalidateGameState();
+        },
+        onError: (err) => {
+          toast.error(trpcErrorMessage(err, "Не удалось удалить пользователя"));
+          invalidateUsers();
+        },
+      },
+    );
+  };
+
+  const createInvite = () => {
+    createInviteMutation.mutate(undefined, {
+      onSuccess: () => {
+        invalidateInvites();
+      },
+      onError: (err) => {
+        toast.error(trpcErrorMessage(err, "Не удалось создать приглашение"));
+      },
+    });
+  };
+
+  const revokeInvite = (invite: InviteDto) => {
+    revokeInviteMutation.mutate(
+      { id: invite.id },
+      {
+        onSuccess: () => {
+          invalidateInvites();
+        },
+        onError: (err) => {
+          toast.error(trpcErrorMessage(err, "Не удалось отозвать приглашение"));
+          invalidateInvites();
+        },
+      },
+    );
+  };
+
+  const copyCode = (code: string) => {
+    void navigator.clipboard
+      .writeText(code)
+      .then(() => toast.success(`Код ${code} скопирован`))
+      .catch(() => toast.error("Не удалось скопировать код"));
+  };
+
   const users = usersQuery.data ?? [];
+  const invites = invitesQuery.data ?? [];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="text-sm">Пользователи и роли</DialogTitle>
           <DialogDescription className="text-xs">
-            Мастер управляет игровыми ролями. Последнего мастера понизить нельзя.
+            Мастер управляет игровыми ролями и аккаунтами. Последнего мастера
+            понизить или удалить нельзя; себя удалить нельзя.
           </DialogDescription>
         </DialogHeader>
 
@@ -93,6 +177,7 @@ export function UsersDialog({
                 <TableHead className="text-xs">Имя</TableHead>
                 <TableHead className="text-xs">Логин</TableHead>
                 <TableHead className="w-32 text-xs">Роль</TableHead>
+                <TableHead className="w-10 text-xs" />
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -129,12 +214,112 @@ export function UsersDialog({
                         </SelectContent>
                       </Select>
                     </TableCell>
+                    <TableCell className="text-right">
+                      {!isSelf ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="ui-hover size-7 text-muted-foreground hover:text-destructive-foreground"
+                          title={`Удалить ${u.login}`}
+                          disabled={removeUserMutation.isPending}
+                          onClick={() => removeUser(u)}
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      ) : null}
+                    </TableCell>
                   </TableRow>
                 );
               })}
             </TableBody>
           </Table>
         )}
+
+        <Separator />
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <KeyRound className="size-3.5 text-primary" />
+              <h3 className="text-xs font-medium">Приглашения</h3>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="ui-hover h-7 text-xs"
+              disabled={createInviteMutation.isPending}
+              onClick={createInvite}
+            >
+              Создать код
+            </Button>
+          </div>
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            Регистрация новых игроков — только по коду приглашения. Код
+            одноразовый; отозванный или использованный код не сработает.
+          </p>
+
+          {invitesQuery.isLoading ? (
+            <p className="py-3 text-center text-xs text-muted-foreground">Загрузка…</p>
+          ) : invitesQuery.isError ? (
+            <p className="py-3 text-center text-xs text-destructive-foreground">
+              {trpcErrorMessage(invitesQuery.error, "Не удалось загрузить приглашения")}
+            </p>
+          ) : invites.length === 0 ? (
+            <p className="py-3 text-center text-xs text-muted-foreground">
+              Кодов пока нет — создайте первый
+            </p>
+          ) : (
+            <ul className="space-y-1.5">
+              {invites.map((invite) => {
+                const status = inviteStatus(invite);
+                return (
+                  <li
+                    key={invite.id}
+                    className="flex items-center justify-between gap-2 rounded-sm border border-border px-2 py-1.5"
+                  >
+                    <div className="min-w-0">
+                      <button
+                        type="button"
+                        className="ui-hover font-mono text-xs text-primary underline-offset-2 hover:underline"
+                        title="Скопировать код"
+                        onClick={() => copyCode(invite.code)}
+                      >
+                        <Copy className="mr-1 inline size-3" />
+                        {invite.code}
+                      </button>
+                      <p className="text-[10px] text-muted-foreground">
+                        {invite.uses}/{invite.maxUses} исп. · до {formatDate(invite.expiresAt)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Badge
+                        variant={status.active ? "secondary" : "outline"}
+                        className="px-1 text-[10px]"
+                      >
+                        {status.label}
+                      </Badge>
+                      {status.active ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="ui-hover size-6 text-muted-foreground hover:text-destructive-foreground"
+                          title="Отозвать код"
+                          disabled={revokeInviteMutation.isPending}
+                          onClick={() => revokeInvite(invite)}
+                        >
+                          <X className="size-3" />
+                        </Button>
+                      ) : null}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       </DialogContent>
     </Dialog>
   );

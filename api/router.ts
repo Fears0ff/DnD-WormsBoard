@@ -1,5 +1,6 @@
 import { createRouter, publicQuery } from "./middleware";
 import { authRouter } from "./routers/auth";
+import { invitesRouter } from "./routers/invites";
 import { usersRouter } from "./routers/users";
 import {
   boardsRouter,
@@ -18,6 +19,7 @@ export const appRouter = createRouter({
   ping: publicQuery.query(() => ({ ok: true, ts: Date.now() })),
   auth: authRouter,
   users: usersRouter,
+  invites: invitesRouter,
   game: gameRouter,
   boards: boardsRouter,
   campaigns: campaignsRouter,

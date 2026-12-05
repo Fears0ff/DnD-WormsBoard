@@ -13,6 +13,7 @@ export function AuthScreen() {
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const loginMutation = api.auth.login.useMutation();
@@ -46,6 +47,7 @@ export function AuthScreen() {
           login: trimmedLogin,
           password,
           displayName: displayName.trim() || undefined,
+          inviteCode: inviteCode.trim() || undefined,
         },
         {
           onSuccess,
@@ -146,6 +148,21 @@ export function AuthScreen() {
                 </div>
               </TabsContent>
 
+              <TabsContent value="register" className="mt-0">
+                <div className="space-y-1.5">
+                  <Label htmlFor="inviteCode" className="text-xs">Код приглашения</Label>
+                  <Input
+                    id="inviteCode"
+                    autoComplete="off"
+                    placeholder="XXXX-XXXX"
+                    value={inviteCode}
+                    onChange={(e) => setInviteCode(e.target.value)}
+                    className="ui-hover h-9 text-sm"
+                    disabled={pending}
+                  />
+                </div>
+              </TabsContent>
+
               {error ? (
                 <p className="rounded-sm border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive-foreground">
                   {error}
@@ -159,8 +176,9 @@ export function AuthScreen() {
 
               <TabsContent value="register" className="mt-0">
                 <p className="text-center text-[11px] leading-relaxed text-muted-foreground">
-                  Первый зарегистрированный пользователь становится мастером,
-                  остальные — игроками.
+                  Регистрация — по коду приглашения, который выдаёт мастер.
+                  Первый зарегистрированный пользователь становится мастером
+                  и может зарегистрироваться без кода.
                 </p>
               </TabsContent>
             </form>

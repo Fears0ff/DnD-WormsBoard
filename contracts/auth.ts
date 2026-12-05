@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { gameRoles } from "./constants";
+import { inviteCodeSchema } from "./invites";
 
 export const loginSchema = z
   .string()
@@ -16,6 +17,8 @@ export const registerInputSchema = z.object({
   login: loginSchema,
   password: passwordSchema,
   displayName: displayNameSchema.optional(),
+  // Required for everyone except the very first user (who becomes master).
+  inviteCode: inviteCodeSchema.optional(),
 });
 export type RegisterInput = z.infer<typeof registerInputSchema>;
 
@@ -32,6 +35,11 @@ export const setGameRoleInputSchema = z.object({
   gameRole: gameRoleSchema,
 });
 export type SetGameRoleInput = z.infer<typeof setGameRoleInputSchema>;
+
+export const userIdInputSchema = z.object({
+  id: z.number().int().positive(),
+});
+export type UserIdInput = z.infer<typeof userIdInputSchema>;
 
 /**
  * Safe user DTO. passwordHash and other internal columns are never exposed.

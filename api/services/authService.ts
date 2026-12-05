@@ -7,17 +7,18 @@ import {
   findUserByLogin,
   insertUser,
 } from "../repositories/users";
+import { consumeInvite } from "../repositories/invites";
 import { hashPassword, verifyPassword } from "./passwords";
 
 /**
  * Registration and credential checks. Routers stay thin: anything that must
- * be atomic (first-user-becomes-master, login uniqueness) lives here inside
- * a transaction.
+ * be atomic (first-user-becomes-master, login uniqueness, invite consumption)
+ * lives here inside a transaction.
  */
 
 export function registerUser(
   db: AppDatabase,
-  input: { login: string; password: string; displayName?: string },
+  input: { login: string; password: string; displayName?: string; inviteCode?: string },
 ): UserRow {
   // better-sqlite3 executes on a single connection, so this transaction is
   // fully serialized against any concurrent registration: exactly one first
@@ -29,7 +30,24 @@ export function registerUser(
         message: "Login is already taken",
       });
     }
-    const gameRole: GameRole = countUsers(tx) === 0 ? "master" : "player";
+    const isFirstUser = countUsers(tx) === 0;
+    if (!isFirstUser) {
+      // Registration is invite-only past the first (master) account. The
+      // conditional UPDATE in consumeInvite is the atomic check-and-spend.
+      if (!input.inviteCode) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Invite code required",
+        });
+      }
+      if (!consumeInvite(tx, input.inviteCode)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Invalid or expired invite code",
+        });
+      }
+    }
+    const gameRole: GameRole = isFirstUser ? "master" : "player";
     return insertUser(tx, {
       login: input.login,
       displayName: input.displayName?.trim() || input.login.trim(),
