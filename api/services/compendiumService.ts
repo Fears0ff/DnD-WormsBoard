@@ -3,6 +3,7 @@ import type { AppDatabase, DbHandle } from "../../db/connection";
 import type { CompendiumItemRow, UserRow } from "../../db/schema";
 import {
   COMPENDIUM_IMPORT_MAX_BYTES,
+  COMPENDIUM_PAGE_DEFAULT_LIMIT,
   compendiumCardMatchesClassFilters,
   compendiumCardSchemas,
   toZodIssueSummary,
@@ -23,6 +24,7 @@ import {
   findCompendiumItemById,
   insertCompendiumItem,
   listCompendiumItems,
+  listCompendiumItemsPage,
   mediaAssetExists,
   toCompendiumCardDto,
   updateCompendiumItemRow,
@@ -104,19 +106,34 @@ function assertImageKey(db: DbHandle, imageKey: string | null | undefined): void
 export function listCards(
   db: DbHandle,
   user: UserRow,
-  input: CompendiumListInput = {},
+  input?: CompendiumListInput,
 ): CompendiumListResultDto {
-  const rows = listCompendiumItems(db, user, {
-    type: input.type,
-    search: input.search,
-  });
-  let items = rows.map(toCompendiumCardDto);
-  if (input.class !== undefined || input.subclass !== undefined) {
-    items = items.filter((item) =>
-      compendiumCardMatchesClassFilters(item.data, input.class, input.subclass),
-    );
+  const page = input?.page ?? 1;
+  const limit = input?.limit ?? COMPENDIUM_PAGE_DEFAULT_LIMIT;
+  const filter = { type: input?.type, search: input?.search };
+  const compendiumRevision = getCompendiumRevision(db);
+  if (input?.class !== undefined || input?.subclass !== undefined) {
+    // Класс/подкласс лежат в JSON-пayload и сопоставляются с Unicode-
+    // нормализацией (trim/collapse spaces/lower) — в SQL не переносятся.
+    // SQL применяет видимость, тип и поиск; совпадения классов фильтруются
+    // после выборки, затем страница вырезается из отфильтрованного списка.
+    const rows = listCompendiumItems(db, user, filter);
+    const matched = rows
+      .map(toCompendiumCardDto)
+      .filter((item) =>
+        compendiumCardMatchesClassFilters(item.data, input.class, input.subclass),
+      );
+    const start = (page - 1) * limit;
+    return {
+      items: matched.slice(start, start + limit),
+      total: matched.length,
+      page,
+      limit,
+      compendiumRevision,
+    };
   }
-  return { items, compendiumRevision: getCompendiumRevision(db) };
+  const { rows, total } = listCompendiumItemsPage(db, user, filter, page, limit);
+  return { items: rows.map(toCompendiumCardDto), total, page, limit, compendiumRevision };
 }
 
 export function getCard(

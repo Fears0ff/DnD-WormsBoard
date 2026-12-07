@@ -93,12 +93,14 @@ export async function registerUser(
   login: string,
   password = "password-123",
   displayName?: string,
+  inviteCode?: string,
 ): Promise<RegisteredUser> {
   const session = await newContext();
   const user = await session.caller.auth.register({
     login,
     password,
     displayName,
+    ...(inviteCode ? { inviteCode } : {}),
   });
   return { id: user.id, login: user.login, cookie: sessionCookieFrom(session.resHeaders) };
 }

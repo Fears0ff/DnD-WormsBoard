@@ -96,7 +96,7 @@ export function TokenDialog({ state, board, onClose }: TokenDialogProps) {
     retry: 1,
   });
   const monstersQuery = api.compendium.list.useQuery(
-    { type: "monster" },
+    { type: "monster", page: 1, limit: 200 },
     { enabled: kind === "monster", retry: 1 },
   );
   const selectedCharacterId = characterId === "none" ? 0 : Number(characterId);

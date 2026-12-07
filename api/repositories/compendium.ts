@@ -1,10 +1,11 @@
-import { and, asc, eq, ne, or, type SQL } from "drizzle-orm";
+import { and, asc, count, eq, ne, or, sql, type SQL } from "drizzle-orm";
 import type { DbHandle } from "../../db/connection";
 import {
   compendiumItems,
   mediaAssets,
   type CompendiumItemRow,
 } from "../../db/schema";
+import { compendiumNameLower } from "../../db/searchText";
 import type {
   CompendiumCardData,
   CompendiumCardDto,
@@ -45,17 +46,30 @@ export interface CompendiumListFilter {
   search?: string;
 }
 
+export interface CompendiumListPage {
+  rows: CompendiumItemRow[];
+  total: number;
+}
+
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
 /**
- * Rows visible to the given user, filtered by type/search (case-insensitive
- * substring over the name). Visibility: the master sees everything; a player
- * sees shared cards plus their own private ones, but NEVER monsters — the
- * type=monster filter and search cannot smuggle them out either.
+ * Условия видимости и SQL-применимые фильтры списка. Visibility: the master
+ * sees everything; a player sees shared cards plus their own private ones,
+ * but NEVER monsters — the type=monster filter and search cannot smuggle
+ * them out either.
+ *
+ * Поиск — регистронезависимая подстрока по name_lower: SQLite lower() без
+ * ICU не складывает кириллицу, поэтому колонка нормализуется в JS (см.
+ * db/searchText.ts и миграцию 0008) — поведение совпадает с прежним
+ * JS-сравнением toLowerCase().includes().
  */
-export function listCompendiumItems(
-  db: Db,
+export function compendiumListConditions(
   user: UserRow,
   filter: CompendiumListFilter = {},
-): CompendiumItemRow[] {
+): SQL[] {
   const conditions: SQL[] = [];
   if (user.gameRole !== "master") {
     const visible = or(
@@ -68,18 +82,49 @@ export function listCompendiumItems(
   if (filter.type !== undefined) {
     conditions.push(eq(compendiumItems.type, filter.type));
   }
-  const rows = db
+  const search = filter.search?.trim();
+  if (search) {
+    conditions.push(
+      sql`${compendiumItems.nameLower} LIKE '%' || ${escapeLike(search.toLowerCase())} || '%' ESCAPE '\\'`,
+    );
+  }
+  return conditions;
+}
+
+export function listCompendiumItems(
+  db: Db,
+  user: UserRow,
+  filter: CompendiumListFilter = {},
+): CompendiumItemRow[] {
+  const conditions = compendiumListConditions(user, filter);
+  return db
     .select()
     .from(compendiumItems)
     .where(conditions.length > 0 ? and(...conditions) : undefined)
     .orderBy(asc(compendiumItems.id))
     .all();
-  if (filter.search === undefined || filter.search === "") return rows;
-  // SQLite lower() без ICU не меняет кириллицу, тогда как JS toLowerCase()
-  // меняет. Сравнение целиком в JS сохраняет одинаковые Unicode-правила для
-  // поисковой строки и имени карточки и не зависит от сборки SQLite.
-  const wanted = filter.search.toLowerCase();
-  return rows.filter((row) => row.name.toLowerCase().includes(wanted));
+}
+
+/** Страница списка: COUNT(*) и LIMIT/OFFSET выполняются на стороне SQL. */
+export function listCompendiumItemsPage(
+  db: Db,
+  user: UserRow,
+  filter: CompendiumListFilter,
+  page: number,
+  limit: number,
+): CompendiumListPage {
+  const conditions = compendiumListConditions(user, filter);
+  const where = conditions.length > 0 ? and(...conditions) : undefined;
+  const total = db.select({ value: count() }).from(compendiumItems).where(where).get()?.value ?? 0;
+  const rows = db
+    .select()
+    .from(compendiumItems)
+    .where(where)
+    .orderBy(asc(compendiumItems.id))
+    .limit(limit)
+    .offset((page - 1) * limit)
+    .all();
+  return { rows, total };
 }
 
 export function findCompendiumItemById(
@@ -90,7 +135,7 @@ export function findCompendiumItemById(
 }
 
 export function countCompendiumItems(db: Db): number {
-  return db.select({ id: compendiumItems.id }).from(compendiumItems).all().length;
+  return db.select({ value: count() }).from(compendiumItems).get()?.value ?? 0;
 }
 
 export interface CompendiumItemValues {
@@ -111,7 +156,12 @@ export function insertCompendiumItem(
   const now = Date.now();
   return db
     .insert(compendiumItems)
-    .values({ ...values, createdAt: now, updatedAt: now })
+    .values({
+      ...values,
+      nameLower: compendiumNameLower(values.name),
+      createdAt: now,
+      updatedAt: now,
+    })
     .returning()
     .get();
 }
@@ -128,7 +178,11 @@ export function updateCompendiumItemRow(
 ): CompendiumItemRow | undefined {
   return db
     .update(compendiumItems)
-    .set({ ...patch, updatedAt: Date.now() })
+    .set({
+      ...patch,
+      ...(patch.name !== undefined ? { nameLower: compendiumNameLower(patch.name) } : {}),
+      updatedAt: Date.now(),
+    })
     .where(eq(compendiumItems.id, id))
     .returning()
     .get();

@@ -20,8 +20,8 @@ const allowedParents: Partial<Record<WorldEntityType, WorldEntityType[]>> = {
   region: ["territory"], city: ["region"], place: ["city"], character: ["city", "place"], event: ["city", "place"],
 };
 
-export function WorldEntityDialog({ world, entities, type: initialType, entity, onClose, onSaved }: {
-  world: WorldDto; entities: WorldEntityDto[]; type: WorldEntityType; entity?: WorldEntityDto;
+export function WorldEntityDialog({ world, type: initialType, entity, onClose, onSaved }: {
+  world: WorldDto; type: WorldEntityType; entity?: WorldEntityDto;
   onClose: () => void; onSaved: (id: number) => void;
 }) {
   const [type, setType] = useState<WorldEntityType>(initialType);
@@ -42,6 +42,12 @@ export function WorldEntityDialog({ world, entities, type: initialType, entity, 
   const [visibility, setVisibility] = useState<"all" | "master">(entity?.visibility ?? "all");
   const create = trpc.worlds.createEntity.useMutation();
   const update = trpc.worlds.updateEntity.useMutation();
+  // Варианты для селекторов грузятся с сервера (видимые пользователю записи).
+  const optionsQuery = trpc.worlds.listOptions.useQuery(
+    { worldId: world.id, types: ["territory", "region", "city", "place", "faction", "character"] },
+    { retry: 1 },
+  );
+  const entities = optionsQuery.data ?? [];
   const parentRequired = ["region", "city", "place"].includes(type);
   const parents = entities.filter((item) => allowedParents[type]?.includes(item.type) && item.id !== entity?.id);
   const factions = entities.filter((item) => item.type === "faction" && item.id !== entity?.id);

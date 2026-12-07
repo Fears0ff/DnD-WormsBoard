@@ -6,7 +6,7 @@ import type { UserDto } from "@/lib/game-contract";
 import type { CompendiumType } from "@contracts/constants";
 import { compendiumTypes } from "@contracts/constants";
 import type { CompendiumCardDto, CompendiumListInput } from "@contracts/compendium";
-import { useCompendiumCards, useCompendiumMutations } from "@/hooks/useCompendium";
+import { useCompendiumMutations, useCompendiumPagedCards } from "@/hooks/useCompendium";
 import {
   COMPENDIUM_TYPE_LABELS,
   COMPENDIUM_VISIBILITY_LABELS,
@@ -90,8 +90,8 @@ function CompendiumDialogBody({ me }: { me: UserDto }) {
   const debouncedClass = useDebouncedValue(classFilter);
   const debouncedSubclass = useDebouncedValue(subclassFilter);
 
-  const listInput = useMemo<CompendiumListInput>(() => {
-    const input: CompendiumListInput = {};
+  const listInput = useMemo<Omit<CompendiumListInput, "page" | "limit">>(() => {
+    const input: Omit<CompendiumListInput, "page" | "limit"> = {};
     if (typeFilter !== "all") input.type = typeFilter;
     if (debouncedSearch.trim()) input.search = debouncedSearch.trim();
     if (debouncedClass.trim()) input.class = debouncedClass.trim();
@@ -99,7 +99,7 @@ function CompendiumDialogBody({ me }: { me: UserDto }) {
     return input;
   }, [typeFilter, debouncedSearch, debouncedClass, debouncedSubclass]);
 
-  const listQuery = useCompendiumCards(listInput, {
+  const listQuery = useCompendiumPagedCards(listInput, {
     enabled: true,
     refetchInterval: 4_000,
   });
@@ -107,7 +107,7 @@ function CompendiumDialogBody({ me }: { me: UserDto }) {
   const busy =
     mutations.remove.isPending || mutations.copy.isPending;
 
-  const items = useMemo(() => listQuery.data?.items ?? [], [listQuery.data]);
+  const items = listQuery.items;
   const selected = items.find((c) => c.id === selectedId) ?? null;
 
   const openCreate = () => {
@@ -300,6 +300,20 @@ function CompendiumDialogBody({ me }: { me: UserDto }) {
                   })}
                 </ul>
               )}
+              {listQuery.hasMore ? (
+                <div className="border-t border-border p-2 text-center">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="ui-hover h-7 text-xs"
+                    disabled={listQuery.isFetching}
+                    onClick={listQuery.loadMore}
+                  >
+                    Показать ещё ({listQuery.total - items.length})
+                  </Button>
+                </div>
+              ) : null}
             </ScrollArea>
 
             <ScrollArea className="min-h-0 rounded-md border border-border">

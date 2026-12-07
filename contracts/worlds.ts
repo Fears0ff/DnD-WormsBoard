@@ -30,6 +30,40 @@ export const worldUpdateInputSchema = z.object({
 
 export const worldIdInputSchema = z.object({ id: idSchema });
 
+/** Серверный максимум страницы списка записей мира. */
+export const WORLD_ENTITY_PAGE_MAX_LIMIT = 200;
+
+export const worldEntityListInputSchema = z.object({
+  worldId: idSchema,
+  /** Один тип или несколько (вкладка «Локации» запрашивает четыре). */
+  type: z.enum(worldEntityTypes).optional(),
+  types: z.array(z.enum(worldEntityTypes)).min(1).max(worldEntityTypes.length).optional(),
+  /** Регистронезависимая подстрока по названию, описанию, расе и роли. */
+  search: z.string().trim().max(200).optional(),
+  /** number — записи этого родителя; null — только без родителя. */
+  parentId: idSchema.nullable().optional(),
+  /** number — записи этой фракции; null — только без фракции. */
+  factionId: idSchema.nullable().optional(),
+  /** Записи, в чьей цепочке родителей встречается эта локация. */
+  locationId: idSchema.optional(),
+  reviewStatus: z.enum(["draft", "review", "rejected", "published"]).optional(),
+  /** name — по имени; date — хронология событий (эра, год). */
+  sort: z.enum(["name", "date"]).default("name"),
+  page: z.number().int().min(1).default(1),
+  limit: z.number().int().min(1).max(WORLD_ENTITY_PAGE_MAX_LIMIT).default(50),
+});
+export type WorldEntityListInput = z.infer<typeof worldEntityListInputSchema>;
+
+export const worldEntityIdInputSchema = z.object({ id: idSchema });
+
+/** Минимальные сущности для селекторов (родители, фракции, участники, права). */
+export const worldOptionsInputSchema = z.object({
+  worldId: idSchema,
+  types: z.array(z.enum(worldEntityTypes)).min(1).max(worldEntityTypes.length),
+  publishedOnly: z.boolean().default(false),
+});
+export type WorldOptionsInput = z.infer<typeof worldOptionsInputSchema>;
+
 export const worldEntityFieldsSchema = z.object({
   parentId: idSchema.nullable().default(null),
   factionId: idSchema.nullable().default(null),
@@ -158,9 +192,29 @@ export interface WorldPermissionDto {
   canEdit: boolean;
 }
 
-export interface WorldSnapshotDto {
+export interface WorldEntityListResultDto {
+  items: WorldEntityDto[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+export interface WorldEntityReferenceDto {
+  id: number;
+  name: string;
+  type: WorldEntityType;
+}
+
+/** Подробности одной записи: сама запись, видимые родитель/фракция и связи. */
+export interface WorldEntityDetailsDto {
+  entity: WorldEntityDto;
+  parent: WorldEntityReferenceDto | null;
+  faction: WorldEntityReferenceDto | null;
+  related: WorldEntityDto[];
+}
+
+export interface WorldMetaDto {
   world: WorldDto;
-  entities: WorldEntityDto[];
   permissions: WorldPermissionDto[];
 }
 

@@ -1,15 +1,20 @@
 import { TRPCError } from "@trpc/server";
 import type { AppDatabase, DbHandle } from "../../db/connection";
-import { eq } from "drizzle-orm";
-import { worldEntities as worldEntitiesTable, worlds as worldsTable, type UserRow, type WorldEntityRow, type WorldRow } from "../../db/schema";
+import { and, eq, inArray, or, type SQL } from "drizzle-orm";
+import { worldEntities as worldEntitiesTable, worlds as worldsTable, type UserRow, type WorldEntityRow, type WorldPermissionRow, type WorldRow } from "../../db/schema";
 import type {
   worldApproveInputSchema,
   WorldDto,
   WorldEntityCreateInput,
+  WorldEntityDetailsDto,
   WorldEntityDto,
+  WorldEntityListInput,
+  WorldEntityListResultDto,
+  WorldEntityReferenceDto,
   WorldEntityUpdateInput,
+  WorldMetaDto,
+  WorldOptionsInput,
   WorldPermissionDto,
-  WorldSnapshotDto,
   WorldWikiImportInput,
   WorldWikiImportResultDto,
 } from "../../contracts/worlds";
@@ -26,12 +31,16 @@ import {
   findWorldEntity,
   insertWorld,
   insertWorldEntity,
-  listEntityChildren,
+  listEntityChildrenCount,
   listEntityDrafts,
-  listEventCharacterIds,
+  listEventCharacterIdsFor,
+  listEventIdsByCharacter,
   listMapKeys,
+  listMapKeysFor,
   listUserPermissionRows,
-  listWorldEntityRows,
+  listWorldEntitiesByIds,
+  listWorldEntityOptions,
+  listWorldEntityPage,
   listWorldPermissionRows,
   listWorldRows,
   replaceEventCharacters,
@@ -40,6 +49,7 @@ import {
   toWorldDto,
   updateWorldEntityRow,
   updateWorldRow,
+  worldReviewCounts,
 } from "../repositories/worlds";
 import { uploadImage } from "./mediaService";
 
@@ -68,6 +78,18 @@ function requireWorld(db: DbHandle, id: number): WorldRow {
 function isVisible(row: WorldEntityRow, user: UserRow): boolean {
   if (user.gameRole === "master" || row.authorId === user.id) return true;
   return row.reviewStatus === "published" && row.visibility === "all";
+}
+
+/** SQL-условие видимости списка, идентичное isVisible(). */
+function visibilityCondition(user: UserRow): SQL | undefined {
+  if (user.gameRole === "master") return undefined;
+  return or(
+    eq(worldEntitiesTable.authorId, user.id),
+    and(
+      eq(worldEntitiesTable.reviewStatus, "published"),
+      eq(worldEntitiesTable.visibility, "all"),
+    ),
+  );
 }
 
 function requireVisibleEntity(db: DbHandle, id: number, user: UserRow): WorldEntityRow {
@@ -102,53 +124,139 @@ function hasPermission(
   );
 }
 
-function toEntityDto(
-  db: DbHandle,
-  row: WorldEntityRow,
-  user: UserRow,
-  authors: Map<number, string>,
-): WorldEntityDto {
-  const ownDraft = row.reviewStatus !== "published" && row.authorId === user.id;
-  const canEdit = user.gameRole === "master" || ownDraft || (row.reviewStatus === "published" && hasPermission(db, user, row.worldId, row.id, "canEdit"));
-  const visibleReference = (id: number | null): number | null => {
+/**
+ * Пакетный сборщик DTO записей мира в пределах одного запроса:
+ *   - карты, участники событий и связанные записи грузятся через inArray
+ *     и раскладываются в Map (без N+1);
+ *   - права пользователя читаются один раз на мир;
+ *   - цепочки предков для наследуемых прав кэшируются.
+ */
+class EntityDtoAssembler {
+  private readonly rowsById = new Map<number, WorldEntityRow | null>();
+  private mapKeys = new Map<number, string[]>();
+  private eventCharacters = new Map<number, number[]>();
+  private authors = new Map<number, string>();
+  private readonly permissions = new Map<number, WorldPermissionRow[]>();
+  private readonly scopes = new Map<number, Array<number | null>>();
+  private readonly db: DbHandle;
+  private readonly user: UserRow;
+
+  private constructor(db: DbHandle, user: UserRow) {
+    this.db = db;
+    this.user = user;
+  }
+
+  static forRows(db: DbHandle, user: UserRow, rows: WorldEntityRow[]): EntityDtoAssembler {
+    const assembler = new EntityDtoAssembler(db, user);
+    for (const row of rows) assembler.rowsById.set(row.id, row);
+    const ids = rows.map((row) => row.id);
+    assembler.mapKeys = listMapKeysFor(db, ids);
+    assembler.eventCharacters = listEventCharacterIdsFor(
+      db,
+      rows.filter((row) => row.type === "event").map((row) => row.id),
+    );
+    // Связанные записи (родители, фракции, участники) — одним запросом.
+    const referenceIds = new Set<number>();
+    for (const row of rows) {
+      if (row.parentId) referenceIds.add(row.parentId);
+      if (row.factionId) referenceIds.add(row.factionId);
+    }
+    for (const characterIds of assembler.eventCharacters.values()) {
+      for (const id of characterIds) referenceIds.add(id);
+    }
+    const missing = [...referenceIds].filter((id) => !assembler.rowsById.has(id));
+    for (const row of listWorldEntitiesByIds(db, missing)) assembler.rowsById.set(row.id, row);
+    assembler.authors = authorNames(db, [...assembler.rowsById.values()].filter((row): row is WorldEntityRow => row !== null));
+    return assembler;
+  }
+
+  private row(id: number): WorldEntityRow | undefined {
+    if (!this.rowsById.has(id)) this.rowsById.set(id, findWorldEntity(this.db, id) ?? null);
+    return this.rowsById.get(id) ?? undefined;
+  }
+
+  private worldPermissions(worldId: number): WorldPermissionRow[] {
+    if (!this.permissions.has(worldId)) {
+      this.permissions.set(worldId, listUserPermissionRows(this.db, worldId, this.user.id));
+    }
+    return this.permissions.get(worldId)!;
+  }
+
+  /** Цепочка скоупов (null + id предков) с кэшем в пределах запроса. */
+  private scopeIds(entityId: number | null): Array<number | null> {
+    if (entityId === null) return [null];
+    const cached = this.scopes.get(entityId);
+    if (cached) return cached;
+    const result: Array<number | null> = [null];
+    const seen = new Set<number>();
+    let current = this.row(entityId);
+    while (current && !seen.has(current.id)) {
+      result.push(current.id);
+      seen.add(current.id);
+      current = current.parentId ? this.row(current.parentId) : undefined;
+    }
+    this.scopes.set(entityId, result);
+    return result;
+  }
+
+  private canEditRow(row: WorldEntityRow): boolean {
+    if (this.user.gameRole === "master") return true;
+    const ownDraft = row.reviewStatus !== "published" && row.authorId === this.user.id;
+    if (ownDraft) return true;
+    if (row.reviewStatus !== "published") return false;
+    const scopes = new Set(this.scopeIds(row.id));
+    return this.worldPermissions(row.worldId).some((permission) =>
+      scopes.has(permission.entityId) && permission.canEdit
+    );
+  }
+
+  private visibleReference(id: number | null): number | null {
     if (!id) return null;
-    const related = findWorldEntity(db, id);
-    return related && isVisible(related, user) ? id : null;
-  };
-  const visibleCharacterIds = row.type === "event"
-    ? listEventCharacterIds(db, row.id).filter((id) => visibleReference(id) !== null)
-    : [];
-  return {
-    id: row.id,
-    worldId: row.worldId,
-    type: row.type,
-    parentId: visibleReference(row.parentId),
-    factionId: visibleReference(row.factionId),
-    authorId: row.authorId,
-    authorName: authors.get(row.authorId) ?? `Пользователь #${row.authorId}`,
-    name: row.name,
-    description: row.description,
-    race: row.race,
-    role: row.role,
-    statusText: row.statusText,
-    day: row.day,
-    month: row.month,
-    year: row.year,
-    era: row.era,
-    imageKey: row.imageKey,
-    mapKeys: listMapKeys(db, row.id),
-    characterIds: visibleCharacterIds,
-    reviewStatus: row.reviewStatus,
-    visibility: row.visibility,
-    reviewComment: row.reviewComment,
-    draftOfId: row.draftOfId,
-    version: row.version,
-    isMine: row.authorId === user.id,
-    canEdit,
-    canDelete: canEdit,
-    createdAt: new Date(row.createdAt).toISOString(),
-    updatedAt: new Date(row.updatedAt).toISOString(),
-  };
+    const related = this.row(id);
+    return related && isVisible(related, this.user) ? id : null;
+  }
+
+  toDto(row: WorldEntityRow): WorldEntityDto {
+    const canEdit = this.canEditRow(row);
+    const characterIds = row.type === "event"
+      ? (this.eventCharacters.get(row.id) ?? []).filter((id) => this.visibleReference(id) !== null)
+      : [];
+    return {
+      id: row.id,
+      worldId: row.worldId,
+      type: row.type,
+      parentId: this.visibleReference(row.parentId),
+      factionId: this.visibleReference(row.factionId),
+      authorId: row.authorId,
+      authorName: this.authors.get(row.authorId) ?? `Пользователь #${row.authorId}`,
+      name: row.name,
+      description: row.description,
+      race: row.race,
+      role: row.role,
+      statusText: row.statusText,
+      day: row.day,
+      month: row.month,
+      year: row.year,
+      era: row.era,
+      imageKey: row.imageKey,
+      mapKeys: this.mapKeys.get(row.id) ?? [],
+      characterIds,
+      reviewStatus: row.reviewStatus,
+      visibility: row.visibility,
+      reviewComment: row.reviewComment,
+      draftOfId: row.draftOfId,
+      version: row.version,
+      isMine: row.authorId === this.user.id,
+      canEdit,
+      canDelete: canEdit,
+      createdAt: new Date(row.createdAt).toISOString(),
+      updatedAt: new Date(row.updatedAt).toISOString(),
+    };
+  }
+}
+
+function toEntityDto(db: DbHandle, row: WorldEntityRow, user: UserRow): WorldEntityDto {
+  return EntityDtoAssembler.forRows(db, user, [row]).toDto(row);
 }
 
 function validateRelations(db: DbHandle, user: UserRow, input: {
@@ -201,25 +309,124 @@ function patchFromInput(input: WorldEntityUpdateInput): Partial<WorldEntityRow> 
 }
 
 export function listWorlds(db: DbHandle, user: UserRow): WorldDto[] {
+  // Счётчики ревью всех миров — одним GROUP BY запросом вместо COUNT на мир.
+  const reviewCounts = worldReviewCounts(db);
   return listWorldRows(db).map((row) => {
-    const dto = toWorldDto(db, row);
+    const dto = toWorldDto(db, row, reviewCounts.get(row.id) ?? 0);
     return user.gameRole === "master" ? dto : { ...dto, reviewCount: 0 };
   });
 }
 
-export function getWorld(db: DbHandle, user: UserRow, id: number): WorldSnapshotDto {
+export function getWorldMeta(db: DbHandle, user: UserRow, id: number): WorldMetaDto {
   const world = requireWorld(db, id);
-  const rows = listWorldEntityRows(db, id).filter((row) => isVisible(row, user));
-  const authors = authorNames(db, rows);
   const permissions: WorldPermissionDto[] = user.gameRole === "master"
     ? listWorldPermissionRows(db, id).map((row) => ({ ...row }))
     : [];
   const worldDto = toWorldDto(db, world);
   return {
     world: user.gameRole === "master" ? worldDto : { ...worldDto, reviewCount: 0 },
-    entities: rows.map((row) => toEntityDto(db, row, user, authors)),
     permissions,
   };
+}
+
+export function listWorldEntities(
+  db: DbHandle,
+  user: UserRow,
+  input: WorldEntityListInput,
+): WorldEntityListResultDto {
+  requireWorld(db, input.worldId);
+  const types = input.types ?? (input.type ? [input.type] : undefined);
+  const { rows, total } = listWorldEntityPage(db, {
+    worldId: input.worldId,
+    types,
+    parentId: input.parentId,
+    factionId: input.factionId,
+    locationId: input.locationId,
+    reviewStatus: input.reviewStatus,
+    search: input.search,
+    sort: input.sort,
+    page: input.page,
+    limit: input.limit,
+    visibility: visibilityCondition(user),
+  });
+  const assembler = EntityDtoAssembler.forRows(db, user, rows);
+  return { items: rows.map((row) => assembler.toDto(row)), total, page: input.page, limit: input.limit };
+}
+
+export function getWorldEntityDetails(
+  db: DbHandle,
+  user: UserRow,
+  id: number,
+): WorldEntityDetailsDto {
+  const row = requireVisibleEntity(db, id, user);
+  const worldId = row.worldId;
+
+  // Связи повторяют прежнюю клиентскую логику карточки записи:
+  //   - дочерние локации (parentId = запись);
+  //   - для фракции — все её записи, иначе — персонажи этой локации;
+  //   - события в этой локации и события с участием этой записи.
+  const relatedConditions: SQL[] = [
+    and(
+      eq(worldEntitiesTable.parentId, row.id),
+      inArray(worldEntitiesTable.type, [...locationTypes] as WorldEntityRow["type"][]),
+    )!,
+    and(
+      eq(worldEntitiesTable.type, "event"),
+      eq(worldEntitiesTable.parentId, row.id),
+    )!,
+  ];
+  if (row.type === "faction") {
+    relatedConditions.push(eq(worldEntitiesTable.factionId, row.id));
+  } else {
+    relatedConditions.push(and(
+      eq(worldEntitiesTable.parentId, row.id),
+      eq(worldEntitiesTable.type, "character"),
+    )!);
+  }
+  const participantEventIds = listEventIdsByCharacter(db, row.id);
+  if (participantEventIds.length) {
+    relatedConditions.push(inArray(worldEntitiesTable.id, participantEventIds));
+  }
+
+  const related = new Map<number, WorldEntityRow>();
+  const candidates = db.select().from(worldEntitiesTable).where(and(
+    eq(worldEntitiesTable.worldId, worldId),
+    or(...relatedConditions),
+  )).all();
+  for (const item of candidates) {
+    if (item.id !== row.id && isVisible(item, user)) related.set(item.id, item);
+  }
+  const relatedRows = [...related.values()].sort((a, b) =>
+    a.type.localeCompare(b.type) || a.name.localeCompare(b.name) || a.id - b.id
+  );
+  const assembler = EntityDtoAssembler.forRows(db, user, [row, ...relatedRows]);
+  const reference = (referenceId: number | null): WorldEntityReferenceDto | null => {
+    if (!referenceId) return null;
+    const target = findWorldEntity(db, referenceId);
+    return target && target.worldId === worldId && isVisible(target, user)
+      ? { id: target.id, name: target.name, type: target.type }
+      : null;
+  };
+  return {
+    entity: assembler.toDto(row),
+    parent: reference(row.parentId),
+    faction: reference(row.factionId),
+    related: relatedRows.map((item) => assembler.toDto(item)),
+  };
+}
+
+export function listWorldOptions(
+  db: DbHandle,
+  user: UserRow,
+  input: WorldOptionsInput,
+): WorldEntityReferenceDto[] {
+  requireWorld(db, input.worldId);
+  return listWorldEntityOptions(db, {
+    worldId: input.worldId,
+    types: input.types,
+    reviewStatus: input.publishedOnly ? "published" : undefined,
+    visibility: visibilityCondition(user),
+  });
 }
 
 export function createWorld(db: AppDatabase, user: UserRow, input: {
@@ -287,7 +494,7 @@ export function createWorldEntity(
     });
     replaceMapKeys(tx, row.id, locationTypes.has(row.type) ? input.mapKeys : []);
     if (row.type === "event") replaceEventCharacters(tx, row.id, input.characterIds);
-    return toEntityDto(tx, row, user, authorNames(tx, [row]));
+    return toEntityDto(tx, row, user);
   });
 }
 
@@ -342,7 +549,7 @@ export function updateWorldEntity(
     if (input.characterIds !== undefined && updated.type === "event") replaceEventCharacters(tx, updated.id, input.characterIds);
     if (target.id !== row.id && input.mapKeys === undefined) replaceMapKeys(tx, target.id, listMapKeys(tx, row.id));
     if (target.id !== row.id && input.characterIds === undefined && row.type === "event") copyEventCharacters(tx, row.id, target.id);
-    return toEntityDto(tx, updated, user, authorNames(tx, [updated]));
+    return toEntityDto(tx, updated, user);
   });
 }
 
@@ -351,7 +558,7 @@ export function submitWorldEntity(db: AppDatabase, user: UserRow, id: number): W
   if (row.authorId !== user.id || row.reviewStatus === "published") forbidden("Отправить можно только собственный черновик");
   const updated = updateWorldEntityRow(db, id, { reviewStatus: "review", reviewComment: "" });
   if (!updated) notFound();
-  return toEntityDto(db, updated, user, authorNames(db, [updated]));
+  return toEntityDto(db, updated, user);
 }
 
 export function approveWorldEntity(db: AppDatabase, user: UserRow, input: ApproveInput): WorldEntityDto {
@@ -382,13 +589,13 @@ export function approveWorldEntity(db: AppDatabase, user: UserRow, input: Approv
       replaceMapKeys(tx, published.id, listMapKeys(tx, draft.id));
       if (draft.type === "event") copyEventCharacters(tx, draft.id, published.id);
       deleteWorldEntityRow(tx, draft.id);
-      return toEntityDto(tx, updated, user, authorNames(tx, [updated]));
+      return toEntityDto(tx, updated, user);
     }
     const updated = updateWorldEntityRow(tx, draft.id, {
       reviewStatus: "published", visibility: input.visibility, reviewComment: "",
     });
     if (!updated) notFound();
-    return toEntityDto(tx, updated, user, authorNames(tx, [updated]));
+    return toEntityDto(tx, updated, user);
   });
 }
 
@@ -398,7 +605,7 @@ export function rejectWorldEntity(db: AppDatabase, user: UserRow, id: number, co
   if (row.reviewStatus !== "review") throw new TRPCError({ code: "BAD_REQUEST", message: "Запись не ожидает ревью" });
   const updated = updateWorldEntityRow(db, id, { reviewStatus: "rejected", reviewComment: comment });
   if (!updated) notFound();
-  return toEntityDto(db, updated, user, authorNames(db, [updated]));
+  return toEntityDto(db, updated, user);
 }
 
 export function removeWorldEntity(db: AppDatabase, user: UserRow, id: number): { removedId: number } {
@@ -406,7 +613,7 @@ export function removeWorldEntity(db: AppDatabase, user: UserRow, id: number): {
     const row = requireVisibleEntity(tx, id, user);
     const ownDraft = row.reviewStatus !== "published" && row.authorId === user.id;
     if (!ownDraft && !hasPermission(tx, user, row.worldId, row.id, "canEdit")) forbidden();
-    if (locationTypes.has(row.type) && listEntityChildren(tx, row.id).length > 0) {
+    if (locationTypes.has(row.type) && listEntityChildrenCount(tx, row.id) > 0) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "Сначала переместите или удалите дочерние записи" });
     }
     for (const draft of listEntityDrafts(tx, id)) deleteWorldEntityRow(tx, draft.id);

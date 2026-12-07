@@ -20,7 +20,9 @@ let player: RegisteredUser;
 beforeEach(async () => {
   testDb = useTempDb();
   master = await registerUser("dm-master");
-  player = await registerUser("pc-player");
+  // Второй и далее аккаунты регистрируются только по инвайту мастера.
+  const invite = await (await newContext(master.cookie)).caller.invites.create({});
+  player = await registerUser("pc-player", "password-123", undefined, invite.code);
 });
 
 afterEach(() => {

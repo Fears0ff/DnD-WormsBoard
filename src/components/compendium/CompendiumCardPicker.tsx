@@ -3,7 +3,7 @@ import { Loader2, Search } from "lucide-react";
 import { trpcErrorMessage } from "@/lib/api";
 import type { CompendiumType } from "@contracts/constants";
 import type { CompendiumCardDto, CompendiumListInput } from "@contracts/compendium";
-import { useCompendiumCards } from "@/hooks/useCompendium";
+import { useCompendiumPagedCards } from "@/hooks/useCompendium";
 import {
   COMPENDIUM_TYPE_LABELS,
   compendiumCardSummary,
@@ -88,8 +88,8 @@ function CompendiumCardPickerBody({
   );
   const [search, setSearch] = useState("");
 
-  const listInput = useMemo<CompendiumListInput>(() => {
-    const input: CompendiumListInput = {};
+  const listInput = useMemo<Omit<CompendiumListInput, "page" | "limit">>(() => {
+    const input: Omit<CompendiumListInput, "page" | "limit"> = {};
     if (activeType !== "all") input.type = activeType;
     if (search.trim()) input.search = search.trim();
     if (classFilter?.trim()) input.class = classFilter.trim();
@@ -97,11 +97,11 @@ function CompendiumCardPickerBody({
     return input;
   }, [activeType, search, classFilter, subclassFilter]);
 
-  const listQuery = useCompendiumCards(listInput, {
+  const listQuery = useCompendiumPagedCards(listInput, {
     enabled: true,
     refetchInterval: 4_000,
   });
-  const items = listQuery.data?.items ?? [];
+  const items = listQuery.items;
 
   return (
     <DialogContent className="flex h-[70vh] flex-col sm:max-w-xl">
@@ -201,6 +201,20 @@ function CompendiumCardPickerBody({
               })}
             </ul>
           )}
+          {listQuery.hasMore ? (
+            <div className="border-t border-border p-2 text-center">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="ui-hover h-7 text-xs"
+                disabled={listQuery.isFetching}
+                onClick={listQuery.loadMore}
+              >
+                Показать ещё ({listQuery.total - items.length})
+              </Button>
+            </div>
+          ) : null}
         </ScrollArea>
     </DialogContent>
   );

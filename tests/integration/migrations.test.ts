@@ -43,7 +43,7 @@ describe("migration runner", () => {
     }
     expect(tables).not.toContain("tables"); // no such entity by design
 
-    expect(appliedVersions(testDb.db.$client)).toEqual(["0001", "0002", "0003", "0004", "0005", "0006"]);
+    expect(appliedVersions(testDb.db.$client)).toEqual(["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008"]);
 
     const meta = testDb.db.$client
       .prepare("SELECT game_revision, compendium_revision FROM app_meta WHERE id = 1")
@@ -60,7 +60,7 @@ describe("migration runner", () => {
   it("is idempotent: re-running migrations applies nothing", () => {
     const result = migrate(testDb.db.$client);
     expect(result.applied).toEqual([]);
-    expect(result.alreadyApplied).toEqual(["0001", "0002", "0003", "0004", "0005", "0006"]);
+    expect(result.alreadyApplied).toEqual(["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008"]);
   });
 
   it("upgrades a fixture database without losing existing data", () => {
@@ -91,9 +91,9 @@ describe("migration runner", () => {
 
       // Upgrade path: apply the remaining migrations.
       const result = migrate(sqlite);
-      expect(result.applied).toEqual(["0002", "0003", "0004", "0005", "0006"]);
+      expect(result.applied).toEqual(["0002", "0003", "0004", "0005", "0006", "0007", "0008"]);
       expect(result.alreadyApplied).toEqual(["0001"]);
-      expect(appliedVersions(sqlite)).toEqual(["0001", "0002", "0003", "0004", "0005", "0006"]);
+      expect(appliedVersions(sqlite)).toEqual(["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008"]);
 
       // Data survived the upgrade.
       const user = sqlite
@@ -123,6 +123,55 @@ describe("migration runner", () => {
       expect(campaign).toEqual({ name: "Основная кампания", is_active: 1 });
       const characterColumns = sqlite.pragma("table_info(characters)") as Array<{ name: string }>;
       expect(characterColumns.some((column) => column.name === "portrait_key")).toBe(true);
+    } finally {
+      sqlite.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("backfills lower-case search columns with JS Unicode folding (0008)", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dnd-board-backfill-"));
+    const sqlite = openSqlite(path.join(dir, "backfill.db"));
+    try {
+      // База уровня 0007: поисковых колонок ещё нет, данные уже существуют.
+      migrate(sqlite, migrations.slice(0, 7));
+      expect(appliedVersions(sqlite)).toEqual(["0001", "0002", "0003", "0004", "0005", "0006", "0007"]);
+
+      sqlite.prepare(
+        `INSERT INTO users (union_id, login_normalized, display_name, password_hash, game_role, created_at, updated_at)
+         VALUES ('local:m', 'm', 'M', 'hash', 'master', 1, 1)`,
+      ).run();
+      sqlite.prepare(
+        `INSERT INTO compendium_items (type, name, source, is_magic, visibility, created_by, data, created_at, updated_at)
+         VALUES ('spell', 'Огненный Шар', '', 0, 'shared', NULL, '{}', 1, 1)`,
+      ).run();
+      sqlite.prepare(
+        `INSERT INTO worlds (name, comment, chronology_name, zero_year_name, is_primary, created_by, created_at, updated_at)
+         VALUES ('Мир', '', 'Хроника', 'Ноль', 1, 1, 1, 1)`,
+      ).run();
+      sqlite.prepare(
+        `INSERT INTO world_entities (world_id, type, author_id, name, description, race, role, review_status, visibility, created_at, updated_at)
+         VALUES (1, 'character', 1, 'Ёлла', 'Тёмная Чаща', 'Лесной Эльф', 'Следопыт', 'published', 'all', 1, 1)`,
+      ).run();
+
+      const result = migrate(sqlite);
+      expect(result.applied).toEqual(["0008"]);
+
+      const card = sqlite.prepare("SELECT name_lower FROM compendium_items WHERE id = 1").get() as { name_lower: string };
+      expect(card.name_lower).toBe("огненный шар");
+      const entity = sqlite.prepare("SELECT search_lower FROM world_entities WHERE id = 1").get() as { search_lower: string };
+      expect(entity.search_lower).toBe("ёлла тёмная чаща лесной эльф следопыт");
+
+      // Новые индексы на месте.
+      const indexes = (sqlite.prepare(
+        "SELECT name FROM sqlite_master WHERE type='index' AND name IN ('compendium_list_idx', 'world_entities_list_idx', 'world_entities_world_parent_idx', 'world_entities_world_review_idx')",
+      ).all() as Array<{ name: string }>).map((row) => row.name);
+      expect(indexes.sort()).toEqual([
+        "compendium_list_idx",
+        "world_entities_list_idx",
+        "world_entities_world_parent_idx",
+        "world_entities_world_review_idx",
+      ]);
     } finally {
       sqlite.close();
       fs.rmSync(dir, { recursive: true, force: true });

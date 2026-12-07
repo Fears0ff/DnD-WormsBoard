@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { appRouter } from "../../api/router";
 import {
   expectTrpcError,
   newContext,
@@ -20,31 +21,58 @@ afterEach(() => {
   teardownTempDb(testDb);
 });
 
+type Caller = ReturnType<(typeof appRouter)["createCaller"]>;
+
+async function masterCaller(login = "master"): Promise<{ caller: Caller; id: number }> {
+  const master = await registerUser(login);
+  return { caller: (await newContext(master.cookie)).caller, id: master.id };
+}
+
+/** Регистрация игрока по инвайту мастера. */
+async function playerCaller(master: Caller, login: string): Promise<{ caller: Caller; id: number }> {
+  const invite = await master.invites.create({});
+  const player = await registerUser(login, "password-123", undefined, invite.code);
+  return { caller: (await newContext(player.cookie)).caller, id: player.id };
+}
+
+async function createWorld(caller: Caller, name = "Тестовый мир") {
+  return caller.worlds.create({
+    name,
+    comment: "",
+    chronologyName: "Хроника",
+    zeroYearName: "Нулевой год",
+  });
+}
+
+async function listAll(caller: Caller, worldId: number) {
+  const items = [];
+  let page = 1;
+  for (;;) {
+    const result = await caller.worlds.listEntities({ worldId, page, limit: 200 });
+    items.push(...result.items);
+    if (page * result.limit >= result.total) return { items, total: result.total };
+    page += 1;
+  }
+}
+
 describe("bundled world wiki", () => {
   it("creates and fills the primary world automatically", async () => {
-    const master = await registerUser("auto-master");
-    const session = await newContext(master.cookie);
+    const { caller } = await masterCaller("auto-master");
 
-    const world = await session.caller.worlds.initialize();
-    const snapshot = await session.caller.worlds.get({ id: world.id });
+    const world = await caller.worlds.initialize();
+    const firstPage = await caller.worlds.listEntities({ worldId: world.id, limit: 200 });
 
     expect(world.name).toBe("Прайм");
     expect(world.isPrimary).toBe(true);
-    expect(snapshot.entities).toHaveLength(492);
-    expect((await session.caller.worlds.initialize()).id).toBe(world.id);
-    expect((await session.caller.worlds.get({ id: world.id })).entities).toHaveLength(492);
+    expect(firstPage.total).toBe(492);
+    expect(firstPage.items).toHaveLength(200);
+    expect((await caller.worlds.initialize()).id).toBe(world.id);
+    expect((await caller.worlds.listEntities({ worldId: world.id, limit: 1 })).total).toBe(492);
   }, 30_000);
 
   it("imports every supplied record and image into an empty world", async () => {
-    const master = await registerUser("master");
-    const session = await newContext(master.cookie);
-    const world = await session.caller.worlds.create({
-      name: "Прайм",
-      comment: "Для Прайма",
-      chronologyName: "Летосчисление Прайма",
-      zeroYearName: "Нулевой год",
-      isPrimary: true,
-    });
+    const { caller } = await masterCaller();
+    const world = await createWorld(caller, "Прайм");
     const wikiRoot = path.resolve("public/wiki");
     const manifest = JSON.parse(fs.readFileSync(path.join(wikiRoot, "manifest.json"), "utf8")) as { images: string[] };
     const input = {
@@ -57,15 +85,249 @@ describe("bundled world wiki", () => {
       })),
     };
 
-    const result = await session.caller.worlds.importWiki(input);
+    const result = await caller.worlds.importWiki(input);
     const importedCount = Object.values(result.imported).reduce((sum, count) => sum + count, 0);
     expect(importedCount).toBe(492);
     expect(result.attachedImages).toBe(3);
     expect(result.skippedImages).toEqual([]);
-    const snapshot = await session.caller.worlds.get({ id: world.id });
-    expect(snapshot.entities).toHaveLength(importedCount);
-    expect(snapshot.entities.filter((entity) => entity.mapKeys.length > 0)).toHaveLength(2);
 
-    await expectTrpcError(session.caller.worlds.importWiki(input), "CONFLICT");
+    const { items, total } = await listAll(caller, world.id);
+    expect(total).toBe(importedCount);
+    expect(items.filter((entity) => entity.mapKeys.length > 0)).toHaveLength(2);
+
+    await expectTrpcError(caller.worlds.importWiki(input), "CONFLICT");
   }, 30_000);
+});
+
+describe("world entity paging", () => {
+  it("paginates with SQL totals and a stable name+id ordering", async () => {
+    const { caller } = await masterCaller();
+    const world = await createWorld(caller);
+    await caller.worlds.createEntity({ worldId: world.id, type: "territory", name: "Ббб" });
+    await caller.worlds.createEntity({ worldId: world.id, type: "territory", name: "Ааа" });
+    const firstTwin = await caller.worlds.createEntity({ worldId: world.id, type: "territory", name: "Ввв" });
+    const secondTwin = await caller.worlds.createEntity({ worldId: world.id, type: "territory", name: "Ввв" });
+    await caller.worlds.createEntity({ worldId: world.id, type: "territory", name: "Ггг" });
+
+    const page1 = await caller.worlds.listEntities({ worldId: world.id, type: "territory", page: 1, limit: 2 });
+    expect(page1.total).toBe(5);
+    expect(page1.page).toBe(1);
+    expect(page1.items.map((entity) => entity.name)).toEqual(["Ааа", "Ббб"]);
+    const page2 = await caller.worlds.listEntities({ worldId: world.id, type: "territory", page: 2, limit: 2 });
+    // Одинаковые имена различает id — стабильная сортировка.
+    expect(page2.items.map((entity) => entity.id)).toEqual([firstTwin.id, secondTwin.id]);
+    const page3 = await caller.worlds.listEntities({ worldId: world.id, type: "territory", page: 3, limit: 2 });
+    expect(page3.items.map((entity) => entity.name)).toEqual(["Ггг"]);
+  });
+
+  it("filters by parent, faction, review status and ancestor location", async () => {
+    const { caller } = await masterCaller();
+    const world = await createWorld(caller);
+    const territory = await caller.worlds.createEntity({ worldId: world.id, type: "territory", name: "Территория" });
+    const region = await caller.worlds.createEntity({ worldId: world.id, type: "region", name: "Регион", parentId: territory.id });
+    const city = await caller.worlds.createEntity({ worldId: world.id, type: "city", name: "Город", parentId: region.id });
+    const faction = await caller.worlds.createEntity({ worldId: world.id, type: "faction", name: "Фракция" });
+    const inCity = await caller.worlds.createEntity({ worldId: world.id, type: "character", name: "Житель", parentId: city.id, factionId: faction.id });
+    await caller.worlds.createEntity({ worldId: world.id, type: "character", name: "Отшельник" });
+
+    const children = await caller.worlds.listEntities({ worldId: world.id, parentId: city.id });
+    expect(children.items.map((entity) => entity.id)).toEqual([inCity.id]);
+
+    const noParent = await caller.worlds.listEntities({ worldId: world.id, type: "character", parentId: null });
+    expect(noParent.items.map((entity) => entity.name)).toEqual(["Отшельник"]);
+
+    const byFaction = await caller.worlds.listEntities({ worldId: world.id, factionId: faction.id });
+    expect(byFaction.items.map((entity) => entity.id)).toEqual([inCity.id]);
+    const noFaction = await caller.worlds.listEntities({ worldId: world.id, type: "character", factionId: null });
+    expect(noFaction.items.map((entity) => entity.name)).toEqual(["Отшельник"]);
+
+    // Фильтр по локации-предку: персонаж в городе находится и по региону, и по территории.
+    for (const ancestorId of [city.id, region.id, territory.id]) {
+      const inBranch = await caller.worlds.listEntities({ worldId: world.id, type: "character", locationId: ancestorId });
+      expect(inBranch.items.map((entity) => entity.id)).toEqual([inCity.id]);
+    }
+
+    const player = await playerCaller(caller, "author");
+    const draft = await player.caller.worlds.createEntity({ worldId: world.id, type: "character", name: "Кандидат" });
+    await player.caller.worlds.submitReview({ id: draft.id });
+    const inReview = await caller.worlds.listEntities({ worldId: world.id, reviewStatus: "review" });
+    expect(inReview.total).toBe(1);
+    expect(inReview.items[0]?.id).toBe(draft.id);
+  });
+
+  it("sorts the timeline by era and year on the server", async () => {
+    const { caller } = await masterCaller();
+    const world = await createWorld(caller);
+    await caller.worlds.createEntity({ worldId: world.id, type: "event", name: "Позднее", year: "100", era: "after" });
+    await caller.worlds.createEntity({ worldId: world.id, type: "event", name: "Древнее", year: "300", era: "before" });
+    await caller.worlds.createEntity({ worldId: world.id, type: "event", name: "Раннее", year: "5", era: "after" });
+    await caller.worlds.createEntity({ worldId: world.id, type: "event", name: "Позднее древнее", year: "50", era: "before" });
+
+    const timeline = await caller.worlds.listEntities({ worldId: world.id, type: "event", sort: "date" });
+    expect(timeline.items.map((entity) => entity.name)).toEqual([
+      "Древнее", "Позднее древнее", "Раннее", "Позднее",
+    ]);
+  });
+
+  it("searches Cyrillic names, descriptions, races and roles case-insensitively", async () => {
+    const { caller } = await masterCaller();
+    const world = await createWorld(caller);
+    await caller.worlds.createEntity({ worldId: world.id, type: "territory", name: "Проклятый Лес", description: "Тёмная чаща" });
+    await caller.worlds.createEntity({ worldId: world.id, type: "character", name: "Ёлла", race: "Лесной эльф", role: "Следопыт" });
+
+    // Подстрока ищется по названию, описанию, расе и роли одновременно.
+    const both = await caller.worlds.listEntities({ worldId: world.id, search: "лЕс" });
+    expect(both.items.map((entity) => entity.name).sort()).toEqual(["Ёлла", "Проклятый Лес"]);
+    for (const query of ["ПРОКЛЯТЫЙ", "тёмная", "ЧАЩА"]) {
+      const found = await caller.worlds.listEntities({ worldId: world.id, search: query });
+      expect(found.items.map((entity) => entity.name)).toEqual(["Проклятый Лес"]);
+    }
+    for (const query of ["ёлла", "ЭЛЬФ", "следопыт"]) {
+      const found = await caller.worlds.listEntities({ worldId: world.id, search: query });
+      expect(found.items.map((entity) => entity.name)).toEqual(["Ёлла"]);
+    }
+    // Поиск после переименования тоже актуален (search_lower на UPDATE).
+    const territory = (await caller.worlds.listEntities({ worldId: world.id, search: "проклятый" })).items[0]!;
+    await caller.worlds.updateEntity({ id: territory.id, name: "Светлая Роща" });
+    expect((await caller.worlds.listEntities({ worldId: world.id, search: "РОЩА" })).items.map((entity) => entity.id))
+      .toEqual([territory.id]);
+    expect((await caller.worlds.listEntities({ worldId: world.id, search: "проклятый" })).items).toEqual([]);
+  });
+});
+
+describe("world visibility and permissions", () => {
+  it("applies player visibility: shared published plus own drafts, never master-only", async () => {
+    const { caller: master } = await masterCaller();
+    const world = await createWorld(master);
+    await master.worlds.createEntity({ worldId: world.id, type: "territory", name: "Общая", visibility: "all" });
+    const masterOnly = await master.worlds.createEntity({ worldId: world.id, type: "territory", name: "Только мастеру", visibility: "master" });
+
+    const player = await playerCaller(master, "player");
+    const ownDraft = await player.caller.worlds.createEntity({ worldId: world.id, type: "character", name: "Мой черновик" });
+
+    const playerList = await player.caller.worlds.listEntities({ worldId: world.id });
+    expect(playerList.items.map((entity) => entity.name).sort()).toEqual(["Мой черновик", "Общая"]);
+    expect(playerList.total).toBe(2);
+
+    const masterList = await master.worlds.listEntities({ worldId: world.id });
+    expect(masterList.total).toBe(3);
+
+    // Master-only записи не отдаются игроку даже по id.
+    await expectTrpcError(player.caller.worlds.getEntity({ id: masterOnly.id }), "NOT_FOUND");
+    const details = await player.caller.worlds.getEntity({ id: ownDraft.id });
+    expect(details.entity.id).toBe(ownDraft.id);
+  });
+
+  it("hides inaccessible parents, factions and event participants from DTOs", async () => {
+    const { caller: master } = await masterCaller();
+    const world = await createWorld(master);
+    const secretFaction = await master.worlds.createEntity({ worldId: world.id, type: "faction", name: "Тайный орден", visibility: "master" });
+    const land = await master.worlds.createEntity({ worldId: world.id, type: "territory", name: "Земля" });
+    const area = await master.worlds.createEntity({ worldId: world.id, type: "region", name: "Область", parentId: land.id });
+    const secretCity = await master.worlds.createEntity({ worldId: world.id, type: "city", name: "Скрытый город", parentId: area.id, visibility: "master" });
+    const secretHero = await master.worlds.createEntity({ worldId: world.id, type: "character", name: "Скрытый герой", visibility: "master" });
+    const publicHero = await master.worlds.createEntity({
+      worldId: world.id, type: "character", name: "Агент", factionId: secretFaction.id,
+    });
+    const event = await master.worlds.createEntity({
+      worldId: world.id, type: "event", name: "Встреча", characterIds: [publicHero.id, secretHero.id],
+    });
+    const childOfSecret = await master.worlds.createEntity({ worldId: world.id, type: "character", name: "Житель", parentId: secretCity.id });
+
+    const player = await playerCaller(master, "player");
+    const list = await player.caller.worlds.listEntities({ worldId: world.id });
+    const dto = (id: number) => list.items.find((entity) => entity.id === id)!;
+    expect(dto(publicHero.id).factionId).toBeNull();
+    expect(dto(childOfSecret.id).parentId).toBeNull();
+    expect(dto(event.id).characterIds).toEqual([publicHero.id]);
+
+    // Мастер видит связи полностью.
+    const masterList = await master.worlds.listEntities({ worldId: world.id });
+    const masterDto = (id: number) => masterList.items.find((entity) => entity.id === id)!;
+    expect(masterDto(publicHero.id).factionId).toBe(secretFaction.id);
+    expect(masterDto(event.id).characterIds.sort()).toEqual([publicHero.id, secretHero.id].sort());
+  });
+
+  it("returns entity details with related records filtered by visibility", async () => {
+    const { caller: master } = await masterCaller();
+    const world = await createWorld(master);
+    const territory = await master.worlds.createEntity({ worldId: world.id, type: "territory", name: "Земля" });
+    const region = await master.worlds.createEntity({ worldId: world.id, type: "region", name: "Край", parentId: territory.id });
+    await master.worlds.createEntity({ worldId: world.id, type: "region", name: "Тайный край", parentId: territory.id, visibility: "master" });
+    const city = await master.worlds.createEntity({ worldId: world.id, type: "city", name: "Город", parentId: region.id });
+    const hero = await master.worlds.createEntity({ worldId: world.id, type: "character", name: "Герой", parentId: city.id });
+    const event = await master.worlds.createEntity({ worldId: world.id, type: "event", name: "Битва", parentId: city.id, characterIds: [hero.id] });
+
+    const player = await playerCaller(master, "player");
+
+    const territoryDetails = await player.caller.worlds.getEntity({ id: territory.id });
+    // Скрытая дочерняя локация не попадает в связанные записи игрока.
+    expect(territoryDetails.related.map((entity) => entity.name)).toEqual(["Край"]);
+
+    const heroDetails = await player.caller.worlds.getEntity({ id: hero.id });
+    expect(heroDetails.parent?.name).toBe("Город");
+    expect(heroDetails.related.map((entity) => entity.id)).toEqual([event.id]);
+
+    const eventDetails = await player.caller.worlds.getEntity({ id: event.id });
+    expect(eventDetails.entity.characterIds).toEqual([hero.id]);
+    // У события нет дочерних записей: связанных сущностей нет, участники — в characterIds.
+    expect(eventDetails.related).toEqual([]);
+
+    const masterDetails = await master.worlds.getEntity({ id: territory.id });
+    expect(masterDetails.related.map((entity) => entity.name).sort()).toEqual(["Край", "Тайный край"]);
+  });
+
+  it("counts review items with SQL in world meta and the world list", async () => {
+    const { caller: master } = await masterCaller();
+    const world = await createWorld(master);
+    const player = await playerCaller(master, "player");
+    const draft = await player.caller.worlds.createEntity({ worldId: world.id, type: "character", name: "Кандидат" });
+
+    expect((await master.worlds.getMeta({ id: world.id })).world.reviewCount).toBe(0);
+    await player.caller.worlds.submitReview({ id: draft.id });
+
+    expect((await master.worlds.getMeta({ id: world.id })).world.reviewCount).toBe(1);
+    const listed = await master.worlds.list();
+    expect(listed.find((item) => item.id === world.id)?.reviewCount).toBe(1);
+    // Игроку счётчик ревью не раскрывается.
+    expect((await player.caller.worlds.getMeta({ id: world.id })).world.reviewCount).toBe(0);
+    expect((await player.caller.worlds.list()).find((item) => item.id === world.id)?.reviewCount).toBe(0);
+    expect((await player.caller.worlds.getMeta({ id: world.id })).permissions).toEqual([]);
+  });
+
+  it("inherits branch permissions for edits and keeps drafts private until review", async () => {
+    const { caller: master, id: masterId } = await masterCaller();
+    const world = await createWorld(master);
+    const territory = await master.worlds.createEntity({ worldId: world.id, type: "territory", name: "Земля" });
+    const region = await master.worlds.createEntity({ worldId: world.id, type: "region", name: "Край", parentId: territory.id });
+    const outsider = await playerCaller(master, "outsider");
+    const editor = await playerCaller(master, "editor");
+
+    // Без прав редактирование общей записи запрещено.
+    await expectTrpcError(
+      outsider.caller.worlds.updateEntity({ id: region.id, name: "Переименовано" }),
+      "FORBIDDEN",
+    );
+
+    // Право на территорию наследуется регионом.
+    await master.worlds.setPermission({
+      worldId: world.id, entityId: territory.id, userId: editor.id, canAdd: true, canEdit: true,
+    });
+    const updated = await editor.caller.worlds.updateEntity({ id: region.id, name: "Новый край" });
+    expect(updated.reviewStatus).toBe("draft");
+    expect(updated.draftOfId).toBe(region.id);
+    expect(updated.canEdit).toBe(true);
+
+    // Черновик виден автору и мастеру, но не другому игроку.
+    expect((await editor.caller.worlds.listEntities({ worldId: world.id, search: "Новый край" })).total).toBe(1);
+    expect((await outsider.caller.worlds.listEntities({ worldId: world.id, search: "Новый край" })).total).toBe(0);
+    expect((await master.worlds.listEntities({ worldId: world.id, search: "Новый край" })).total).toBe(1);
+
+    // Ревью и публикация: после утверждения правка попадает в общую запись.
+    await editor.caller.worlds.submitReview({ id: updated.id });
+    await master.worlds.approve({ id: updated.id, visibility: "all" });
+    const regionDetails = await outsider.caller.worlds.getEntity({ id: region.id });
+    expect(regionDetails.entity.name).toBe("Новый край");
+    expect(regionDetails.entity.authorId).toBe(masterId);
+  });
 });

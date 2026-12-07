@@ -5,6 +5,7 @@ import path from "node:path";
 import { createRouter } from "../../api/middleware";
 import { authRouter } from "../../api/routers/auth";
 import { compendiumRouter } from "../../api/routers/compendium";
+import { invitesRouter } from "../../api/routers/invites";
 import { createContext } from "../../api/context";
 import { registerHub, type GameHub } from "../../api/realtime/hub";
 import { insertCompendiumItem } from "../../api/repositories/compendium";
@@ -26,7 +27,7 @@ import {
  * this suite wires a LOCAL router (real auth + compendium routers) and drives
  * it through the real createContext (cookie auth path).
  */
-const testRouter = createRouter({ auth: authRouter, compendium: compendiumRouter });
+const testRouter = createRouter({ auth: authRouter, compendium: compendiumRouter, invites: invitesRouter });
 
 type Caller = ReturnType<(typeof testRouter)["createCaller"]>;
 
@@ -44,12 +45,22 @@ interface User {
   cookie: string;
 }
 
-async function register(login: string): Promise<User> {
+async function register(login: string, inviteCode?: string): Promise<User> {
   const { caller, resHeaders } = await callerFor();
-  const user = await caller.auth.register({ login, password: "password-123" });
+  const user = await caller.auth.register({
+    login,
+    password: "password-123",
+    ...(inviteCode ? { inviteCode } : {}),
+  });
   const cookie = (resHeaders.get("set-cookie") ?? "").match(/dnd_session=[^;]*/)?.[0];
   if (!cookie) throw new Error("no session cookie issued");
   return { id: user.id, cookie };
+}
+
+/** Регистрация после первого (мастерского) аккаунта — только по инвайту. */
+async function registerPlayer(master: Caller, login: string): Promise<User> {
+  const invite = await master.invites.create({});
+  return register(login, invite.code);
 }
 
 async function masterCaller(): Promise<Caller> {
@@ -131,7 +142,7 @@ describe("compendium", () => {
     await expectTrpcError(anon.compendium.list(), "UNAUTHORIZED");
 
     const master = await masterCaller();
-    const player = await register("player");
+    const player = await registerPlayer(master, "player");
     const playerCaller = (await callerFor(player.cookie)).caller;
 
     await expectTrpcError(
@@ -183,7 +194,7 @@ describe("compendium", () => {
     });
     const privateCard = await master.compendium.create(createInput("spell", "Secret Spell"));
 
-    const player = await register("player");
+    const player = await registerPlayer(master, "player");
     const playerCaller = (await callerFor(player.cookie)).caller;
 
     const playerList = await playerCaller.compendium.list();
@@ -224,7 +235,7 @@ describe("compendium", () => {
       visibility: "shared",
     });
 
-    const player = await register("player");
+    const player = await registerPlayer(master, "player");
     const playerCaller = (await callerFor(player.cookie)).caller;
 
     // Players cannot create cards, so seed a player-owned monster directly.
@@ -344,6 +355,51 @@ describe("compendium", () => {
     ]);
   });
 
+  it("paginates the list with SQL totals", async () => {
+    const master = await masterCaller();
+    for (let i = 0; i < 7; i += 1) {
+      await master.compendium.create({ ...createInput("spell", `Spell ${i}`), visibility: "shared" });
+    }
+    const page1 = await master.compendium.list({ page: 1, limit: 3 });
+    expect(page1.items.map((i) => i.name)).toEqual(["Spell 0", "Spell 1", "Spell 2"]);
+    expect(page1.total).toBe(7);
+    expect(page1.page).toBe(1);
+    expect(page1.limit).toBe(3);
+    expect((await master.compendium.list({ page: 2, limit: 3 })).items.map((i) => i.name))
+      .toEqual(["Spell 3", "Spell 4", "Spell 5"]);
+    expect((await master.compendium.list({ page: 3, limit: 3 })).items.map((i) => i.name))
+      .toEqual(["Spell 6"]);
+
+    // total учитывает SQL-фильтры типа и поиска.
+    expect((await master.compendium.list({ search: "spell 5", limit: 3 })).total).toBe(1);
+    expect((await master.compendium.list({ type: "item", limit: 3 })).total).toBe(0);
+  });
+
+  it("paginates class-filtered lists after the JS class matching", async () => {
+    const master = await masterCaller();
+    for (let i = 0; i < 4; i += 1) {
+      await master.compendium.create({
+        ...createInput("spell", `Wizard Spell ${i}`, { classes: ["Wizard"] }),
+        visibility: "shared",
+      });
+    }
+    const result = await master.compendium.list({ class: "wizard", page: 2, limit: 3 });
+    expect(result.total).toBe(4);
+    expect(result.items.map((i) => i.name)).toEqual(["Wizard Spell 3"]);
+  });
+
+  it("keeps Cyrillic search working after card rename (name_lower maintenance)", async () => {
+    const master = await masterCaller();
+    const created = await master.compendium.create(createInput("item", "Меч-Кладенец"));
+    expect((await master.compendium.list({ search: "КЛАДЕНЕЦ" })).items).toHaveLength(1);
+
+    await master.compendium.update({ id: created.card.id, name: "Ёлка" });
+    expect((await master.compendium.list({ search: "меч" })).items).toHaveLength(0);
+    expect((await master.compendium.list({ search: "ёлка" })).items.map((i) => i.name))
+      .toEqual(["Ёлка"]);
+    expect((await master.compendium.list({ search: "ЁЛКА" })).items).toHaveLength(1);
+  });
+
   it("updates cards, validates data against the stored type, keeps createdBy", async () => {
     const master = await masterCaller();
     const created = await master.compendium.create(createInput("item", "Rope"));
@@ -387,7 +443,7 @@ describe("compendium", () => {
       visibility: "shared",
     });
 
-    const player = await register("player");
+    const player = await registerPlayer(master, "player");
     const playerCaller = (await callerFor(player.cookie)).caller;
     const copy = await playerCaller.compendium.copy({ id: source.card.id, name: "My Fly" });
     expect(copy.card.id).not.toBe(source.card.id);
@@ -412,7 +468,7 @@ describe("compendium", () => {
     expect(masterCopy.card.visibility).toBe("shared");
 
     // Another player's private card cannot be copied (invisible -> 404).
-    const other = await register("other");
+    const other = await registerPlayer(master, "other");
     const otherCaller = (await callerFor(other.cookie)).caller;
     await expectTrpcError(otherCaller.compendium.copy({ id: copy.card.id }), "NOT_FOUND");
   });
@@ -438,7 +494,7 @@ describe("compendium", () => {
     }
 
     // Players can read imported (shared) cards.
-    const player = await register("player");
+    const player = await registerPlayer(master, "player");
     const playerCaller = (await callerFor(player.cookie)).caller;
     expect((await playerCaller.compendium.list()).items).toHaveLength(2);
   });

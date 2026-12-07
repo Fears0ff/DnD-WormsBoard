@@ -389,6 +389,10 @@ export const compendiumEditorMeta: Record<CompendiumType, CompendiumFieldMeta[]>
 
 /* ------------------------------ list / filters ----------------------------- */
 
+/** Серверный максимум размера страницы списка компендиума. */
+export const COMPENDIUM_PAGE_MAX_LIMIT = 200;
+export const COMPENDIUM_PAGE_DEFAULT_LIMIT = 100;
+
 export const compendiumListInputSchema = z.object({
   type: z.enum(compendiumTypes).optional(),
   /** Case-insensitive substring over the card name. */
@@ -396,6 +400,9 @@ export const compendiumListInputSchema = z.object({
   /** Exact case-insensitive match on normalized class name (see helpers). */
   class: z.string().trim().min(1).max(64).optional(),
   subclass: z.string().trim().min(1).max(64).optional(),
+  /** Страница результата (с 1) и её размер с серверным максимумом. */
+  page: z.number().int().min(1).default(1),
+  limit: z.number().int().min(1).max(COMPENDIUM_PAGE_MAX_LIMIT).default(COMPENDIUM_PAGE_DEFAULT_LIMIT),
 });
 export type CompendiumListInput = z.infer<typeof compendiumListInputSchema>;
 
@@ -480,6 +487,10 @@ export interface CompendiumCardDto {
 
 export interface CompendiumListResultDto {
   items: CompendiumCardDto[];
+  /** Всего записей под текущие фильтры (SQL COUNT(*)). */
+  total: number;
+  page: number;
+  limit: number;
   compendiumRevision: number;
 }
 export interface CompendiumGetResultDto {

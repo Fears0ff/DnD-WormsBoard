@@ -54,6 +54,7 @@ export function migrate(
     if (applied.has(migration.version)) continue;
     const run = db.transaction(() => {
       db.exec(migration.sql);
+      migration.seed?.(db);
       insertRecord.run(migration.version, migration.name);
     });
     // better-sqlite3 transactions are synchronous: when this returns, the

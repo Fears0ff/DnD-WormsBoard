@@ -47,7 +47,7 @@ export function Game() {
   const adjustHpMutation = api.tokens.adjustHp.useMutation();
   const createBoardMutation = api.boards.create.useMutation();
   const characterCardsQuery = api.compendium.list.useQuery(
-    { type: "character" },
+    { type: "character", page: 1, limit: 200 },
     { enabled: charactersOpen, retry: 1, refetchOnWindowFocus: true },
   );
 

@@ -211,6 +211,12 @@ export const compendiumItems = sqliteTable(
     }),
     // JSON payload of the concrete card type.
     data: text("data").notNull(),
+    /**
+     * JS-lower() copy of `name` for case-insensitive substring search.
+     * SQLite lower() без ICU не складывает кириллицу, поэтому нормализация
+     * выполняется в JS при записи и в миграции 0008 для существующих строк.
+     */
+    nameLower: text("name_lower").notNull().default(""),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -218,6 +224,7 @@ export const compendiumItems = sqliteTable(
     index("compendium_type_idx").on(t.type),
     index("compendium_visibility_idx").on(t.visibility),
     index("compendium_created_by_idx").on(t.createdBy),
+    index("compendium_list_idx").on(t.type, t.visibility, t.createdBy),
   ],
 );
 
@@ -353,6 +360,11 @@ export const worldEntities = sqliteTable(
     reviewComment: text("review_comment").notNull().default(""),
     draftOfId: integer("draft_of_id"),
     version: integer("version").notNull().default(1),
+    /**
+     * JS-lower() конкатенация name/description/race/role для
+     * регистронезависимого поиска подстроки на стороне SQL.
+     */
+    searchLower: text("search_lower").notNull().default(""),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -362,6 +374,9 @@ export const worldEntities = sqliteTable(
     index("world_entities_author_idx").on(t.authorId),
     index("world_entities_review_idx").on(t.reviewStatus),
     index("world_entities_draft_of_idx").on(t.draftOfId),
+    index("world_entities_list_idx").on(t.worldId, t.type, t.name, t.id),
+    index("world_entities_world_parent_idx").on(t.worldId, t.parentId),
+    index("world_entities_world_review_idx").on(t.worldId, t.reviewStatus),
   ],
 );
 

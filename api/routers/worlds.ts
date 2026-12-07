@@ -3,8 +3,11 @@ import {
   worldApproveInputSchema,
   worldCreateInputSchema,
   worldEntityCreateInputSchema,
+  worldEntityIdInputSchema,
+  worldEntityListInputSchema,
   worldEntityUpdateInputSchema,
   worldIdInputSchema,
+  worldOptionsInputSchema,
   worldPermissionInputSchema,
   worldRejectInputSchema,
   worldReviewInputSchema,
@@ -17,8 +20,11 @@ import {
   approveWorldEntity,
   createWorld,
   createWorldEntity,
-  getWorld,
+  getWorldEntityDetails,
+  getWorldMeta,
   importWorldWiki,
+  listWorldEntities,
+  listWorldOptions,
   listWorlds,
   rejectWorldEntity,
   removeWorld,
@@ -30,10 +36,19 @@ import {
   updateWorldEntity,
 } from "../services/worldService";
 
+/**
+ * Worlds API. Чтение мира постраничное: getMeta (мир + права), listEntities
+ * (серверные фильтры, поиск и сортировка с LIMIT/OFFSET), getEntity
+ * (подробности одной записи со связями), listOptions (минимальные данные
+ * для селекторов). Полного снапшота мира больше нет.
+ */
 export const worldsRouter = createRouter({
   initialize: masterProcedure.mutation(({ ctx }) => ensureBundledWorld(getDb(), ctx.user)),
   list: authedProcedure.query(({ ctx }) => listWorlds(getDb(), ctx.user)),
-  get: authedProcedure.input(worldIdInputSchema).query(({ ctx, input }) => getWorld(getDb(), ctx.user, input.id)),
+  getMeta: authedProcedure.input(worldIdInputSchema).query(({ ctx, input }) => getWorldMeta(getDb(), ctx.user, input.id)),
+  listEntities: authedProcedure.input(worldEntityListInputSchema).query(({ ctx, input }) => listWorldEntities(getDb(), ctx.user, input)),
+  getEntity: authedProcedure.input(worldEntityIdInputSchema).query(({ ctx, input }) => getWorldEntityDetails(getDb(), ctx.user, input.id)),
+  listOptions: authedProcedure.input(worldOptionsInputSchema).query(({ ctx, input }) => listWorldOptions(getDb(), ctx.user, input)),
   create: masterProcedure.input(worldCreateInputSchema).mutation(({ ctx, input }) => createWorld(getDb(), ctx.user, input)),
   update: masterProcedure.input(worldUpdateInputSchema).mutation(({ ctx, input }) => updateWorld(getDb(), ctx.user, input)),
   remove: masterProcedure.input(worldIdInputSchema).mutation(({ ctx, input }) => removeWorld(getDb(), ctx.user, input.id)),

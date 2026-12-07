@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, count, eq } from "drizzle-orm";
 import type { DbHandle } from "../../db/connection";
 import {
   boards,
@@ -129,9 +129,8 @@ export function findActiveBoard(db: Db): BoardRow | undefined {
 }
 
 export function countBoards(db: Db, campaignId?: number): number {
-  return campaignId === undefined
-    ? db.select({ id: boards.id }).from(boards).all().length
-    : db.select({ id: boards.id }).from(boards).where(eq(boards.campaignId, campaignId)).all().length;
+  const condition = campaignId === undefined ? undefined : eq(boards.campaignId, campaignId);
+  return db.select({ value: count() }).from(boards).where(condition).get()?.value ?? 0;
 }
 
 export function insertBoard(

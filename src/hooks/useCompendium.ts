@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { api, trpcErrorMessage } from "@/lib/api";
 import { queryClient } from "@/providers/trpc";
 import {
@@ -7,6 +7,7 @@ import {
   validatePickedImage,
 } from "@/lib/media";
 import type {
+  CompendiumCardDto,
   CompendiumGetResultDto,
   CompendiumListInput,
   CompendiumListResultDto,
@@ -40,6 +41,80 @@ export function useCompendiumCards(
     isLoading: boolean;
     isFetching: boolean;
     refetch: () => Promise<unknown>;
+  };
+}
+
+export interface CompendiumPage {
+  items: CompendiumCardDto[];
+  total: number;
+  hasMore: boolean;
+  loadMore: () => void;
+  isLoading: boolean;
+  isFetching: boolean;
+  isError: boolean;
+  error: unknown;
+  refetch: () => Promise<unknown>;
+}
+
+interface CompendiumPageState {
+  filterKey: string;
+  page: number;
+  segments: Record<number, CompendiumCardDto[]>;
+  total: number;
+}
+
+/**
+ * Постраничная загрузка компендиума с постепенной подгрузкой («Показать
+ * ещё»): каждая страница — отдельный запрос с LIMIT/OFFSET и SQL COUNT(*)
+ * на сервере. При смене фильтров список начинается с первой страницы.
+ */
+export function useCompendiumPagedCards(
+  filter: Omit<CompendiumListInput, "page" | "limit">,
+  options?: { enabled?: boolean; refetchInterval?: number | false; limit?: number },
+): CompendiumPage {
+  const limit = options?.limit ?? 100;
+  const filterKey = JSON.stringify(filter);
+  const [state, setState] = useState<CompendiumPageState>({ filterKey, page: 1, segments: {}, total: 0 });
+  const page = state.filterKey === filterKey ? state.page : 1;
+  const query = useCompendiumCards(
+    { ...filter, page, limit },
+    { enabled: options?.enabled, refetchInterval: options?.refetchInterval },
+  );
+
+  // Условная корректировка состояния во время render — рекомендованный
+  // React-паттерн для состояния, производного от новых данных запроса:
+  // свежий сегмент страницы складывается в накопитель, при смене фильтров
+  // накопитель сбрасывается на первую страницу.
+  const data = query.data;
+  if (state.filterKey !== filterKey) {
+    setState({ filterKey, page: 1, segments: {}, total: 0 });
+  } else if (data && state.segments[data.page] !== data.items) {
+    setState((prev) => ({
+      ...prev,
+      segments: { ...prev.segments, [data.page]: data.items },
+      total: data.total,
+    }));
+  }
+
+  const { items, total } = useMemo(() => {
+    if (state.filterKey !== filterKey) return { items: [], total: 0 };
+    const out: CompendiumCardDto[] = [];
+    for (let p = 1; p <= page; p += 1) out.push(...(state.segments[p] ?? []));
+    return { items: out, total: state.total };
+  }, [state, filterKey, page]);
+  const hasMore = items.length < total;
+  return {
+    items,
+    total,
+    hasMore,
+    loadMore: () => {
+      if (hasMore && !query.isFetching) setState((prev) => ({ ...prev, page: prev.page + 1 }));
+    },
+    isLoading: query.isLoading,
+    isFetching: query.isFetching,
+    isError: query.isError,
+    error: query.error,
+    refetch: query.refetch,
   };
 }
 
