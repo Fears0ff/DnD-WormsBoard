@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, CloudCheck, CloudUpload, Loader2 } from "lucide-react";
+import {
+  AlertTriangle,
+  CloudCheck,
+  CloudUpload,
+  Loader2,
+  PanelLeft,
+  PanelLeftClose,
+} from "lucide-react";
 import {
   mergeSheetData,
   type CharacterDto,
@@ -25,6 +32,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { boardImageUrl } from "@/lib/media";
+import { cn } from "@/lib/utils";
 import { TextField } from "./fields";
 import { AbilitiesTab, SkillsTab, SpellsTab } from "./tabsCore";
 import { AttacksTab, InventoryTab, LssExtensionTab, TraitsTab, VitalsTab } from "./tabsExtra";
@@ -74,12 +82,37 @@ export function CharacterEditorDialog({
   };
 
   const notFound = query.isError && trpcErrorCode(query.error) === "NOT_FOUND";
+  // Закрепление слева: лист становится немодальной боковой панелью, доска
+  // остаётся кликабельной — быстрый просмотр без закрытия листа.
+  const [docked, setDocked] = useState(false);
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="flex max-h-[90vh] flex-col sm:max-w-5xl">
+    <Dialog open={open} onOpenChange={handleOpenChange} modal={!docked}>
+      {/* Фиксированная высота в обоих режимах: все вкладки одного размера. */}
+      <DialogContent
+        showOverlay={!docked}
+        className={cn(
+          "flex flex-col",
+          docked
+            ? "left-3 top-3 h-[calc(100dvh-1.5rem)] w-[min(40rem,calc(100vw-1.5rem))] translate-x-0 translate-y-0 sm:max-w-[40rem]"
+            : "h-[85vh] max-h-[85vh] sm:max-w-5xl",
+        )}
+      >
         <DialogHeader>
-          <DialogTitle className="text-sm">Лист персонажа</DialogTitle>
+          <DialogTitle className="flex items-center gap-2 text-sm">
+            Лист персонажа
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="ui-hover h-6 w-6 p-0"
+              title={docked ? "Вернуть по центру" : "Закрепить слева для быстрого просмотра"}
+              aria-label={docked ? "Вернуть лист по центру" : "Закрепить лист слева"}
+              onClick={() => setDocked((v) => !v)}
+            >
+              {docked ? <PanelLeftClose className="size-3.5" /> : <PanelLeft className="size-3.5" />}
+            </Button>
+          </DialogTitle>
           <DialogDescription className="text-xs">
             Редакция 2024. Изменения сохраняются автоматически.
           </DialogDescription>

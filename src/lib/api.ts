@@ -121,7 +121,17 @@ export interface ApiFacade {
       unknown
     >;
     rename: MutationHook<{ id: number; name: string }, unknown>;
-    updateGrid: MutationHook<{ id: number; gridWidth: number; gridHeight: number }, unknown>;
+    updateGrid: MutationHook<
+      {
+        id: number;
+        gridWidth: number;
+        gridHeight: number;
+        cellSize?: number;
+        gridColor?: string;
+        gridLineWidth?: number;
+      },
+      unknown
+    >;
     remove: MutationHook<{ id: number }, unknown>;
     setActive: MutationHook<{ id: number }, unknown>;
     setBackground: MutationHook<{ id: number; imageKey: string | null }, unknown>;

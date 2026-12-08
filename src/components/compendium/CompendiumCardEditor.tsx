@@ -5,7 +5,6 @@ import { trpcErrorMessage } from "@/lib/api";
 import { boardImageUrl } from "@/lib/media";
 import { IMAGE_ACCEPT_ATTR } from "@/lib/media";
 import type { CompendiumType, Visibility } from "@contracts/constants";
-import { compendiumTypes } from "@contracts/constants";
 import type { CompendiumCardDto } from "@contracts/compendium";
 import {
   useCompendiumImageUpload,
@@ -33,6 +32,13 @@ import {
 } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
+
+/**
+ * Типы, доступные при создании карточки: виды, классы, черты и предыстории
+ * убраны из ручного создания (их карточки приходят импортом). При
+ * редактировании существующей карточки её тип показывается как есть.
+ */
+const CREATABLE_TYPES: readonly CompendiumType[] = ["spell", "item", "monster", "character"];
 
 /**
  * Диалог создания/редактирования карточки компедиума (только мастер —
@@ -76,7 +82,9 @@ function CompendiumCardEditorBody({
   onOpenChange: (open: boolean) => void;
 }) {
   const editing = card !== null;
-  const [type, setType] = useState<CompendiumType>(card?.type ?? initialType);
+  // Если фильтр списка указывает на тип, недоступный для создания, — запасной.
+  const fallbackType = CREATABLE_TYPES.includes(initialType) ? initialType : "item";
+  const [type, setType] = useState<CompendiumType>(card?.type ?? fallbackType);
   const [name, setName] = useState(card?.name ?? "");
   const [source, setSource] = useState(card?.source ?? "");
   const [isMagic, setIsMagic] = useState(card?.isMagic ?? false);
@@ -85,7 +93,7 @@ function CompendiumCardEditorBody({
   const [data, setData] = useState<Record<string, unknown>>(() =>
     card
       ? ({ ...(card.data as Record<string, unknown>) } as Record<string, unknown>)
-      : (emptyCardData(initialType) as Record<string, unknown>),
+      : (emptyCardData(fallbackType) as Record<string, unknown>),
   );
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -191,7 +199,10 @@ function CompendiumCardEditorBody({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {compendiumTypes.map((t) => (
+                    {(editing && !CREATABLE_TYPES.includes(type)
+                      ? [...CREATABLE_TYPES, type]
+                      : CREATABLE_TYPES
+                    ).map((t) => (
                       <SelectItem key={t} value={t} className="text-xs">
                         {COMPENDIUM_TYPE_LABELS[t]}
                       </SelectItem>

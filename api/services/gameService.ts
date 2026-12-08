@@ -10,6 +10,7 @@ import {
 } from "../repositories/tokenBindings";
 import type {
   BoardCreateInput,
+  BoardUpdateGridInput,
   BoardDto,
   CampaignCreateInput,
   CampaignDto,
@@ -49,7 +50,7 @@ import {
   setBoardActiveFlag,
   setCampaignActiveFlag,
   setBoardBackgroundKey,
-  setBoardGridSize,
+  setBoardGridSettings,
   setBoardInitiative,
   toBoardDto,
   toCampaignDto,
@@ -394,10 +395,9 @@ export function renameBoard(
 
 export function updateBoardGrid(
   db: AppDatabase,
-  id: number,
-  gridWidth: number,
-  gridHeight: number,
+  input: BoardUpdateGridInput,
 ): MutationResult<BoardDto> {
+  const { id, gridWidth, gridHeight, cellSize, gridColor, gridLineWidth } = input;
   const result = db.transaction((tx) => {
     requireBoard(tx, id);
     // Shrinking never deletes or strands tokens: move only those whose
@@ -409,7 +409,13 @@ export function updateBoardGrid(
         updateTokenRow(tx, token.id, { cellX, cellY });
       }
     }
-    const row = setBoardGridSize(tx, id, gridWidth, gridHeight);
+    const row = setBoardGridSettings(tx, id, {
+      gridWidth,
+      gridHeight,
+      cellSize,
+      gridColor: gridColor?.toUpperCase(),
+      gridLineWidth,
+    });
     if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Board not found" });
     return { value: toBoardDto(row), revision: bumpGameRevision(tx) };
   });

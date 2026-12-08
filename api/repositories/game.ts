@@ -65,6 +65,8 @@ export function toBoardDto(row: BoardRow): BoardDto {
     cellSize: row.cellSize,
     gridWidth: row.gridWidth,
     gridHeight: row.gridHeight,
+    gridColor: row.gridColor,
+    gridLineWidth: row.gridLineWidth,
     isActive: row.isActive,
     createdAt: new Date(row.createdAt).toISOString(),
     updatedAt: new Date(row.updatedAt).toISOString(),
@@ -165,15 +167,20 @@ export function renameBoardRow(
     .get();
 }
 
-export function setBoardGridSize(
+export function setBoardGridSettings(
   db: Db,
   id: number,
-  gridWidth: number,
-  gridHeight: number,
+  values: {
+    gridWidth: number;
+    gridHeight: number;
+    cellSize?: number;
+    gridColor?: string;
+    gridLineWidth?: number;
+  },
 ): BoardRow | undefined {
   return db
     .update(boards)
-    .set({ gridWidth, gridHeight, updatedAt: Date.now() })
+    .set({ ...values, updatedAt: Date.now() })
     .where(eq(boards.id, id))
     .returning()
     .get();

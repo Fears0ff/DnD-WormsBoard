@@ -266,6 +266,53 @@ describe("boards", () => {
     expect(state.tokens[0]).toMatchObject({ id: token.id, cellX: 8, cellY: 4 });
   });
 
+  it("updates grid style (cell size, line color and width) with defaults intact", async () => {
+    const created = await createBoard();
+    expect(created.board.gridColor).toBe("#EBF5E4");
+    expect(created.board.gridLineWidth).toBe(1.25);
+    const caller = await masterCaller();
+    const styled = await caller.boards.updateGrid({
+      id: created.board.id,
+      gridWidth: 20,
+      gridHeight: 10,
+      cellSize: 96,
+      gridColor: "#ff8800",
+      gridLineWidth: 2.5,
+    });
+    expect(styled.board.cellSize).toBe(96);
+    expect(styled.board.gridColor).toBe("#FF8800");
+    expect(styled.board.gridLineWidth).toBe(2.5);
+    const state = await caller.game.state();
+    expect(state.boards[0]).toMatchObject({
+      cellSize: 96,
+      gridColor: "#FF8800",
+      gridLineWidth: 2.5,
+    });
+  });
+
+  it("rejects invalid grid color and line width", async () => {
+    const created = await createBoard();
+    const caller = await masterCaller();
+    await expectTrpcError(
+      caller.boards.updateGrid({
+        id: created.board.id,
+        gridWidth: 20,
+        gridHeight: 10,
+        gridColor: "red",
+      }),
+      "BAD_REQUEST",
+    );
+    await expectTrpcError(
+      caller.boards.updateGrid({
+        id: created.board.id,
+        gridWidth: 20,
+        gridHeight: 10,
+        gridLineWidth: 40,
+      }),
+      "BAD_REQUEST",
+    );
+  });
+
   it("remove of a missing board is 404", async () => {
     const caller = await masterCaller();
     await expectTrpcError(caller.boards.remove({ id: 4242 }), "NOT_FOUND");

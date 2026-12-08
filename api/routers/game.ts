@@ -85,9 +85,7 @@ export const boardsRouter = createRouter({
   updateGrid: masterProcedure
     .input(boardUpdateGridInputSchema)
     .mutation(({ input }) => {
-      const { value, revision } = updateBoardGrid(
-        getDb(), input.id, input.gridWidth, input.gridHeight,
-      );
+      const { value, revision } = updateBoardGrid(getDb(), input);
       return { board: value, revision };
     }),
 

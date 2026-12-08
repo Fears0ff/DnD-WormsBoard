@@ -136,6 +136,9 @@ export const boards = sqliteTable(
     cellSize: integer("cell_size").notNull().default(64),
     gridWidth: integer("grid_width").notNull().default(30),
     gridHeight: integer("grid_height").notNull().default(20),
+    // Внешний вид сетки: цвет линий (#RRGGBB) и их толщина в px поля.
+    gridColor: text("grid_color").notNull().default("#EBF5E4"),
+    gridLineWidth: real("grid_line_width").notNull().default(1.25),
     // JSON array of { tokenId, value } for this board.
     initiative: text("initiative").notNull().default("[]"),
     isActive: integer("is_active", { mode: "boolean" })

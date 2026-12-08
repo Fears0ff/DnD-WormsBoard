@@ -62,10 +62,18 @@ export const boardRenameInputSchema = z.object({
 });
 export type BoardRenameInput = z.infer<typeof boardRenameInputSchema>;
 
+/** Grid line color, #RRGGBB. */
+export const gridColorSchema = z
+  .string()
+  .regex(/^#[0-9A-Fa-f]{6}$/, "Color must be #RRGGBB");
+
 export const boardUpdateGridInputSchema = z.object({
   id: idSchema,
   gridWidth: z.number().int().min(1).max(500),
   gridHeight: z.number().int().min(1).max(500),
+  cellSize: z.number().int().min(4).max(1024).optional(),
+  gridColor: gridColorSchema.optional(),
+  gridLineWidth: z.number().min(0.5).max(10).optional(),
 });
 export type BoardUpdateGridInput = z.infer<typeof boardUpdateGridInputSchema>;
 
@@ -80,6 +88,8 @@ export interface BoardDto {
   cellSize: number;
   gridWidth: number;
   gridHeight: number;
+  gridColor: string;
+  gridLineWidth: number;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;

@@ -34,6 +34,13 @@ const TOKEN_COLORS: Record<TokenKind, { fill: string; ring: string; text: string
   prop: { fill: "#627d5b", ring: "#9ab18c", text: "#eef4ec" },
 };
 
+/** #RRGGBB → rgba() с заданной прозрачностью; нераспознанный ввод → дефолт. */
+function hexToRgba(hex: string, alpha: number): string {
+  const m = /^#([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})$/.exec(hex);
+  if (!m) return `rgba(235,245,228,${alpha})`;
+  return `rgba(${parseInt(m[1], 16)},${parseInt(m[2], 16)},${parseInt(m[3], 16)},${alpha})`;
+}
+
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -287,8 +294,10 @@ export function BoardCanvas(props: BoardCanvasProps) {
       }
 
       // Двухслойная сетка остаётся заметной на тёмной текстуре и на любом
-      // загруженном фоне: тёмный контур отделяет светлую линию от карты.
+      // загруженном фоне: тёмный контур отделяет цветную линию от карты.
+      // Цвет и толщину линии задаёт мастер в настройках поля.
       if (p.showGrid && cell * view.scale >= 6) {
+        const lineWidth = p.board.gridLineWidth;
         ctx.beginPath();
         for (let x = 0; x <= p.board.gridWidth; x += 1) {
           ctx.moveTo(x * cell, 0);
@@ -299,10 +308,10 @@ export function BoardCanvas(props: BoardCanvasProps) {
           ctx.lineTo(boardW, y * cell);
         }
         ctx.strokeStyle = "rgba(0,0,0,0.78)";
-        ctx.lineWidth = 3 / view.scale;
+        ctx.lineWidth = (lineWidth + 1.75) / view.scale;
         ctx.stroke();
-        ctx.strokeStyle = "rgba(235,245,228,0.82)";
-        ctx.lineWidth = 1.25 / view.scale;
+        ctx.strokeStyle = hexToRgba(p.board.gridColor, 0.82);
+        ctx.lineWidth = lineWidth / view.scale;
         ctx.stroke();
       }
       ctx.restore();

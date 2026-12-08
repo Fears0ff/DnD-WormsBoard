@@ -43,7 +43,7 @@ describe("migration runner", () => {
     }
     expect(tables).not.toContain("tables"); // no such entity by design
 
-    expect(appliedVersions(testDb.db.$client)).toEqual(["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008"]);
+    expect(appliedVersions(testDb.db.$client)).toEqual(["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009"]);
 
     const meta = testDb.db.$client
       .prepare("SELECT game_revision, compendium_revision FROM app_meta WHERE id = 1")
@@ -60,7 +60,7 @@ describe("migration runner", () => {
   it("is idempotent: re-running migrations applies nothing", () => {
     const result = migrate(testDb.db.$client);
     expect(result.applied).toEqual([]);
-    expect(result.alreadyApplied).toEqual(["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008"]);
+    expect(result.alreadyApplied).toEqual(["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009"]);
   });
 
   it("upgrades a fixture database without losing existing data", () => {
@@ -91,9 +91,9 @@ describe("migration runner", () => {
 
       // Upgrade path: apply the remaining migrations.
       const result = migrate(sqlite);
-      expect(result.applied).toEqual(["0002", "0003", "0004", "0005", "0006", "0007", "0008"]);
+      expect(result.applied).toEqual(["0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009"]);
       expect(result.alreadyApplied).toEqual(["0001"]);
-      expect(appliedVersions(sqlite)).toEqual(["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008"]);
+      expect(appliedVersions(sqlite)).toEqual(["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009"]);
 
       // Data survived the upgrade.
       const user = sqlite
@@ -155,7 +155,7 @@ describe("migration runner", () => {
       ).run();
 
       const result = migrate(sqlite);
-      expect(result.applied).toEqual(["0008"]);
+      expect(result.applied).toEqual(["0008", "0009"]);
 
       const card = sqlite.prepare("SELECT name_lower FROM compendium_items WHERE id = 1").get() as { name_lower: string };
       expect(card.name_lower).toBe("огненный шар");

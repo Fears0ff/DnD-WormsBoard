@@ -52,6 +52,15 @@ import { BrandMark } from "./FullScreenState";
 import { LibraryMenu } from "./LibraryMenu";
 import { CampaignsMenu } from "./CampaignsMenu";
 
+interface BoardFormValues {
+  name: string;
+  gridWidth: number;
+  gridHeight: number;
+  cellSize: number;
+  gridColor: string;
+  gridLineWidth: number;
+}
+
 interface BoardFormDialogProps {
   open: boolean;
   title: string;
@@ -59,9 +68,14 @@ interface BoardFormDialogProps {
   initialName?: string;
   initialGridWidth?: number;
   initialGridHeight?: number;
+  initialCellSize?: number;
+  initialGridColor?: string;
+  initialGridLineWidth?: number;
   withSize?: boolean;
+  /** Размер клетки, толщина и цвет линий сетки (диалог настроек поля). */
+  withStyle?: boolean;
   pending: boolean;
-  onSubmit: (values: { name: string; gridWidth: number; gridHeight: number }) => void;
+  onSubmit: (values: BoardFormValues) => void;
   onOpenChange: (open: boolean) => void;
 }
 
@@ -72,7 +86,11 @@ function BoardFormDialog({
   initialName = "",
   initialGridWidth = 24,
   initialGridHeight = 16,
+  initialCellSize = 64,
+  initialGridColor = "#EBF5E4",
+  initialGridLineWidth = 1.25,
   withSize = false,
+  withStyle = false,
   pending,
   onSubmit,
   onOpenChange,
@@ -80,11 +98,14 @@ function BoardFormDialog({
   const [name, setName] = useState(initialName);
   const [gridWidth, setGridWidth] = useState(24);
   const [gridHeight, setGridHeight] = useState(16);
+  const [cellSize, setCellSize] = useState(64);
+  const [gridColor, setGridColor] = useState("#EBF5E4");
+  const [gridLineWidth, setGridLineWidth] = useState(1.25);
 
   const submit = () => {
     const trimmed = name.trim();
     if (!trimmed) return;
-    onSubmit({ name: trimmed, gridWidth, gridHeight });
+    onSubmit({ name: trimmed, gridWidth, gridHeight, cellSize, gridColor, gridLineWidth });
   };
 
   return (
@@ -93,6 +114,9 @@ function BoardFormDialog({
           setName(initialName);
           setGridWidth(initialGridWidth);
           setGridHeight(initialGridHeight);
+          setCellSize(initialCellSize);
+          setGridColor(initialGridColor);
+          setGridLineWidth(initialGridLineWidth);
         }}>
         <DialogHeader>
           <DialogTitle className="text-sm">{title}</DialogTitle>
@@ -136,6 +160,54 @@ function BoardFormDialog({
               </div>
             </div>
           ) : null}
+          {withStyle ? (
+            <>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="board-cell" className="text-xs">Размер клетки, px</Label>
+                  <Input
+                    id="board-cell"
+                    type="number"
+                    min={4}
+                    max={1024}
+                    value={cellSize}
+                    onChange={(e) =>
+                      setCellSize(Math.min(1024, Math.max(4, Number(e.target.value) || 64)))
+                    }
+                    className="ui-hover h-8 text-sm"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="board-line" className="text-xs">Толщина линий сетки</Label>
+                  <Input
+                    id="board-line"
+                    type="number"
+                    min={0.5}
+                    max={10}
+                    step={0.25}
+                    value={gridLineWidth}
+                    onChange={(e) =>
+                      setGridLineWidth(Math.min(10, Math.max(0.5, Number(e.target.value) || 1.25)))
+                    }
+                    className="ui-hover h-8 text-sm"
+                  />
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="board-grid-color" className="text-xs">Цвет линий сетки</Label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="board-grid-color"
+                    type="color"
+                    value={gridColor}
+                    onChange={(e) => setGridColor(e.target.value)}
+                    className="ui-hover h-8 w-14 cursor-pointer rounded-md border border-input bg-transparent p-1"
+                  />
+                  <span className="text-xs text-muted-foreground">{gridColor.toUpperCase()}</span>
+                </div>
+              </div>
+            </>
+          ) : null}
         </div>
         <DialogFooter>
           <Button size="sm" onClick={submit} disabled={pending || !name.trim()} className="ui-hover">
@@ -145,6 +217,44 @@ function BoardFormDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/** Размеры загружаемой картинки (для подгона соотношения сторон поля). */
+function readImageSize(file: File): Promise<{ width: number; height: number }> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve({ width: img.naturalWidth, height: img.naturalHeight });
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("cannot read image"));
+    };
+    img.src = url;
+  });
+}
+
+/**
+ * Подгоняет размеры сетки под соотношение сторон фоновой картинки: клетки
+ * квадратные, поэтому gridWidth:gridHeight должно совпасть с картинкой.
+ * Якорь — текущая ширина; при выходе за предел 500 пересчёт от него.
+ */
+function fitGridToAspect(
+  gridWidth: number,
+  gridHeight: number,
+  imageWidth: number,
+  imageHeight: number,
+): { gridWidth: number; gridHeight: number } {
+  if (imageWidth <= 0 || imageHeight <= 0) return { gridWidth, gridHeight };
+  let w = gridWidth;
+  let h = Math.max(1, Math.round((w * imageHeight) / imageWidth));
+  if (h > 500) {
+    h = 500;
+    w = Math.max(1, Math.round((h * imageWidth) / imageHeight));
+  }
+  return { gridWidth: Math.min(500, w), gridHeight: h };
 }
 
 function BoardsMenu({
@@ -189,6 +299,23 @@ function BoardsMenu({
     try {
       const dataBase64 = await fileToBase64(file);
       const asset = await uploadMutation.mutateAsync({ dataBase64, purpose: "board" });
+      // Поле подгоняется под соотношение сторон картинки, чтобы фон не
+      // обрезался и не искажался (клетки квадратные → совпадают пропорции).
+      const size = await readImageSize(file).catch(() => null);
+      if (size) {
+        const dims = fitGridToAspect(
+          viewedBoard.gridWidth,
+          viewedBoard.gridHeight,
+          size.width,
+          size.height,
+        );
+        if (
+          dims.gridWidth !== viewedBoard.gridWidth ||
+          dims.gridHeight !== viewedBoard.gridHeight
+        ) {
+          await updateGridMutation.mutateAsync({ id: viewedBoard.id, ...dims });
+        }
+      }
       await setBackgroundMutation.mutateAsync({ id: viewedBoard.id, imageKey: asset.key });
       invalidateGameState();
       toast.success(`Фон поля «${viewedBoard.name}» обновлён`);
@@ -302,7 +429,7 @@ function BoardsMenu({
                 </DropdownMenuItem>
               ) : null}
               <DropdownMenuItem className="ui-hover text-xs" onSelect={() => setRenameOpen(true)}>
-                <Pencil className="size-3.5" /> Название и размер
+                <Pencil className="size-3.5" /> Настройки поля
               </DropdownMenuItem>
               <DropdownMenuItem
                 className="ui-hover text-xs text-destructive-foreground"
@@ -344,21 +471,38 @@ function BoardsMenu({
       <BoardFormDialog
         open={renameOpen}
         onOpenChange={setRenameOpen}
-        title="Название и размер поля"
+        title="Настройки поля"
         confirmLabel="Сохранить"
         initialName={viewedBoard?.name ?? ""}
         initialGridWidth={viewedBoard?.gridWidth ?? 24}
         initialGridHeight={viewedBoard?.gridHeight ?? 16}
+        initialCellSize={viewedBoard?.cellSize ?? 64}
+        initialGridColor={viewedBoard?.gridColor ?? "#EBF5E4"}
+        initialGridLineWidth={viewedBoard?.gridLineWidth ?? 1.25}
         withSize
+        withStyle
         pending={renameMutation.isPending || updateGridMutation.isPending}
-        onSubmit={async ({ name, gridWidth, gridHeight }) => {
+        onSubmit={async ({ name, gridWidth, gridHeight, cellSize, gridColor, gridLineWidth }) => {
           if (!viewedBoard) return;
           try {
             if (name !== viewedBoard.name) {
               await renameMutation.mutateAsync({ id: viewedBoard.id, name });
             }
-            if (gridWidth !== viewedBoard.gridWidth || gridHeight !== viewedBoard.gridHeight) {
-              await updateGridMutation.mutateAsync({ id: viewedBoard.id, gridWidth, gridHeight });
+            if (
+              gridWidth !== viewedBoard.gridWidth ||
+              gridHeight !== viewedBoard.gridHeight ||
+              cellSize !== viewedBoard.cellSize ||
+              gridColor.toUpperCase() !== viewedBoard.gridColor.toUpperCase() ||
+              gridLineWidth !== viewedBoard.gridLineWidth
+            ) {
+              await updateGridMutation.mutateAsync({
+                id: viewedBoard.id,
+                gridWidth,
+                gridHeight,
+                cellSize,
+                gridColor,
+                gridLineWidth,
+              });
             }
             onSuccess();
             setRenameOpen(false);
