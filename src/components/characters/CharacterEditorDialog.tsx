@@ -41,6 +41,28 @@ import { AttacksTab, InventoryTab, LssExtensionTab, TraitsTab, VitalsTab } from 
 export type CloseGuard = () => Promise<boolean>;
 
 /**
+ * Режим «закреплён слева» сохраняется между открытиями листа и перезапусками
+ * страницы: закрепив однажды, лист всегда открывается боковой панелью.
+ */
+const DOCKED_STORAGE_KEY = "dnd-sheet-docked-left";
+
+function readDocked(): boolean {
+  try {
+    return window.localStorage.getItem(DOCKED_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeDocked(value: boolean): void {
+  try {
+    window.localStorage.setItem(DOCKED_STORAGE_KEY, value ? "1" : "0");
+  } catch {
+    // Приватный режим без localStorage — закрепление живёт до конца сессии.
+  }
+}
+
+/**
  * Редактор листа персонажа: семь вкладок, оптимистичный автосейв
  * (debounce 1,5 c, expectedVersion), видимые ошибки и разбор конфликтов 409.
  * Закрытие диалога происходит только после успешного flush — ошибка
@@ -83,8 +105,15 @@ export function CharacterEditorDialog({
 
   const notFound = query.isError && trpcErrorCode(query.error) === "NOT_FOUND";
   // Закрепление слева: лист становится немодальной боковой панелью, доска
-  // остаётся кликабельной — быстрый просмотр без закрытия листа.
-  const [docked, setDocked] = useState(false);
+  // остаётся кликабельной — быстрый просмотр без закрытия листа. Выбор
+  // запоминается (localStorage) и действует при всех следующих открытиях.
+  const [docked, setDocked] = useState(readDocked);
+  const toggleDocked = () =>
+    setDocked((prev) => {
+      const next = !prev;
+      writeDocked(next);
+      return next;
+    });
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange} modal={!docked}>
@@ -108,7 +137,7 @@ export function CharacterEditorDialog({
               className="ui-hover h-6 w-6 p-0"
               title={docked ? "Вернуть по центру" : "Закрепить слева для быстрого просмотра"}
               aria-label={docked ? "Вернуть лист по центру" : "Закрепить лист слева"}
-              onClick={() => setDocked((v) => !v)}
+              onClick={toggleDocked}
             >
               {docked ? <PanelLeftClose className="size-3.5" /> : <PanelLeft className="size-3.5" />}
             </Button>

@@ -110,7 +110,11 @@ export function listCards(
 ): CompendiumListResultDto {
   const page = input?.page ?? 1;
   const limit = input?.limit ?? COMPENDIUM_PAGE_DEFAULT_LIMIT;
-  const filter = { type: input?.type, search: input?.search };
+  const filter = {
+    type: input?.type,
+    excludeTypes: input?.excludeTypes,
+    search: input?.search,
+  };
   const compendiumRevision = getCompendiumRevision(db);
   if (input?.class !== undefined || input?.subclass !== undefined) {
     // Класс/подкласс лежат в JSON-пayload и сопоставляются с Unicode-

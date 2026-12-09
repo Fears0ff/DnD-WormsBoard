@@ -375,6 +375,27 @@ describe("compendium", () => {
     expect((await master.compendium.list({ type: "item", limit: 3 })).total).toBe(0);
   });
 
+  it("excludes hidden types from list results and totals", async () => {
+    const master = await masterCaller();
+    await master.compendium.create({ ...createInput("spell", "Visible Spell"), visibility: "shared" });
+    await master.compendium.create({ ...createInput("class", "Hidden Class"), visibility: "shared" });
+    await master.compendium.create({ ...createInput("species", "Hidden Species"), visibility: "shared" });
+
+    const result = await master.compendium.list({
+      excludeTypes: ["species", "class", "feat", "background"],
+      limit: 50,
+    });
+    expect(result.total).toBe(1);
+    expect(result.items.map((i) => i.name)).toEqual(["Visible Spell"]);
+
+    // excludeTypes комбинируется с поиском.
+    const searched = await master.compendium.list({
+      excludeTypes: ["species", "class", "feat", "background"],
+      search: "hidden",
+    });
+    expect(searched.total).toBe(0);
+  });
+
   it("paginates class-filtered lists after the JS class matching", async () => {
     const master = await masterCaller();
     for (let i = 0; i < 4; i += 1) {

@@ -388,20 +388,22 @@ export function BoardCanvas(props: BoardCanvasProps) {
           ctx.fillText(initials(t.label), cx, cy);
         }
 
-        // HP-бар над токеном
+        // HP-бар над токеном: непрозрачная рамка-подложка отделяет полоску
+        // от карты, чтобы она читалась на любом фоне.
         if (t.hp !== null && t.maxHp !== null && t.maxHp > 0) {
           const pct = Math.max(0, Math.min(1, t.hp / t.maxHp));
           const barW = r * 1.7;
           const barH = Math.max(3, 4 / view.scale);
           const bx = cx - barW / 2;
           const by = cy - r - barH - Math.max(3, 4 / view.scale);
-          ctx.fillStyle = "rgba(0,0,0,0.55)";
-          ctx.fillRect(bx, by, barW, barH);
+          const framePad = 1.5 / view.scale;
+          ctx.fillStyle = "rgba(10,14,11,0.92)";
+          ctx.fillRect(bx - framePad, by - framePad, barW + framePad * 2, barH + framePad * 2);
           ctx.fillStyle = pct > 0.5 ? "#7da05c" : pct > 0.25 ? "#c99a3a" : "#b04a3a";
           ctx.fillRect(bx, by, barW * pct, barH);
-          ctx.strokeStyle = "rgba(195,216,189,0.3)";
+          ctx.strokeStyle = "rgba(226,236,221,0.85)";
           ctx.lineWidth = 1 / view.scale;
-          ctx.strokeRect(bx, by, barW, barH);
+          ctx.strokeRect(bx - framePad, by - framePad, barW + framePad * 2, barH + framePad * 2);
         }
 
         // подпись под токеном

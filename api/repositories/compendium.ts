@@ -1,4 +1,4 @@
-import { and, asc, count, eq, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, eq, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import type { DbHandle } from "../../db/connection";
 import {
   compendiumItems,
@@ -43,6 +43,8 @@ export function toCompendiumCardDto(row: CompendiumItemRow): CompendiumCardDto {
 
 export interface CompendiumListFilter {
   type?: CompendiumType;
+  /** Типы, скрываемые из выдачи независимо от остальных фильтров. */
+  excludeTypes?: CompendiumType[];
   search?: string;
 }
 
@@ -81,6 +83,9 @@ export function compendiumListConditions(
   }
   if (filter.type !== undefined) {
     conditions.push(eq(compendiumItems.type, filter.type));
+  }
+  if (filter.excludeTypes?.length) {
+    conditions.push(notInArray(compendiumItems.type, filter.excludeTypes));
   }
   const search = filter.search?.trim();
   if (search) {

@@ -395,6 +395,8 @@ export const COMPENDIUM_PAGE_DEFAULT_LIMIT = 100;
 
 export const compendiumListInputSchema = z.object({
   type: z.enum(compendiumTypes).optional(),
+  /** Типы, исключаемые из выдачи (применяется вместе с type/search). */
+  excludeTypes: z.array(z.enum(compendiumTypes)).max(compendiumTypes.length).optional(),
   /** Case-insensitive substring over the card name. */
   search: z.string().trim().max(200).optional(),
   /** Exact case-insensitive match on normalized class name (see helpers). */

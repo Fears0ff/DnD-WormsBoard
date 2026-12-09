@@ -35,6 +35,13 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 
+/**
+ * Виды, классы, черты и предыстории в браузере компедиума не нужны: они не
+ * предлагаются в фильтре типов и исключаются из выдачи на стороне сервера.
+ * Сами записи в базе сохраняются (их можно скопировать по прямой ссылке).
+ */
+const HIDDEN_TYPES: readonly CompendiumType[] = ["species", "class", "feat", "background"];
+
 /** Дебаунс строки поиска, чтобы не слать запрос на каждое нажатие. */
 function useDebouncedValue<T>(value: T, delayMs = 300): T {
   const [debounced, setDebounced] = useState(value);
@@ -91,7 +98,9 @@ function CompendiumDialogBody({ me }: { me: UserDto }) {
   const debouncedSubclass = useDebouncedValue(subclassFilter);
 
   const listInput = useMemo<Omit<CompendiumListInput, "page" | "limit">>(() => {
-    const input: Omit<CompendiumListInput, "page" | "limit"> = {};
+    const input: Omit<CompendiumListInput, "page" | "limit"> = {
+      excludeTypes: [...HIDDEN_TYPES],
+    };
     if (typeFilter !== "all") input.type = typeFilter;
     if (debouncedSearch.trim()) input.search = debouncedSearch.trim();
     if (debouncedClass.trim()) input.class = debouncedClass.trim();
@@ -187,6 +196,7 @@ function CompendiumDialogBody({ me }: { me: UserDto }) {
                   Все типы
                 </SelectItem>
                 {compendiumTypes
+                  .filter((t) => !HIDDEN_TYPES.includes(t))
                   .filter((t) => isMaster || t !== "monster")
                   .map((t) => (
                     <SelectItem key={t} value={t} className="text-xs">
