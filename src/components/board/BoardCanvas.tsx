@@ -5,6 +5,7 @@ import {
   cellAtWorld,
   fitView,
   hitTestToken,
+  hitTestTokens,
   isEditableTarget,
   screenToWorld,
   tokenCenterWorld,
@@ -430,6 +431,43 @@ export function BoardCanvas(props: BoardCanvasProps) {
         }
       }
 
+      // Стопки токенов (совпадают позиция и размер) — штатная ситуация:
+      // верхний токен стопки помечается бейджем с числом токенов, а клик
+      // перебирает их по кругу (см. onPointerUp).
+      const stacks = new Map<string, { count: number; topId: number }>();
+      for (const t of p.tokens) {
+        const isDragged = drag?.tokenId === t.id && drag.moved;
+        const posX = isDragged ? drag.cellX : t.cellX;
+        const posY = isDragged ? drag.cellY : t.cellY;
+        const key = `${posX}:${posY}:${t.size}`;
+        const entry = stacks.get(key);
+        stacks.set(key, { count: (entry?.count ?? 0) + 1, topId: t.id });
+      }
+      for (const { count, topId } of stacks.values()) {
+        if (count < 2) continue;
+        const t = p.tokens.find((tok) => tok.id === topId);
+        if (!t) continue;
+        const isDragged = drag?.tokenId === t.id && drag.moved;
+        const cx = isDragged ? (drag.cellX + t.size / 2) * cell : tokenCenterWorld(t, cell).x;
+        const cy = isDragged ? (drag.cellY + t.size / 2) * cell : tokenCenterWorld(t, cell).y;
+        const r = (t.size * cell) / 2 - 2;
+        const bx = cx + r * 0.78;
+        const by = cy - r * 0.78;
+        const br = Math.max(7, 9 / view.scale);
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(16,22,17,0.95)";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(215,230,210,0.9)";
+        ctx.lineWidth = 1.25 / view.scale;
+        ctx.stroke();
+        ctx.fillStyle = "#e2ecdd";
+        ctx.font = `600 ${Math.max(8, 10 / view.scale)}px system-ui, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(count), bx, by);
+      }
+
       ctx.restore();
     };
 
@@ -550,9 +588,15 @@ export function BoardCanvas(props: BoardCanvasProps) {
     if (e.button !== 0) return;
 
     const world = screenToWorld(view, x, y);
-    const hitId = hitTestToken(p.tokens, p.board.cellSize, world.x, world.y);
-    if (hitId !== null) {
-      const token = p.tokens.find((t) => t.id === hitId);
+    const hitIds = hitTestTokens(p.tokens, p.board.cellSize, world.x, world.y);
+    if (hitIds.length > 0) {
+      // Если выбранный токен под курсором, тащим именно его (в т.ч. нижний в
+      // стопке после перебора кликом); иначе — верхний под точкой.
+      const targetId =
+        p.selectedTokenId !== null && hitIds.includes(p.selectedTokenId)
+          ? p.selectedTokenId
+          : hitIds[hitIds.length - 1];
+      const token = p.tokens.find((t) => t.id === targetId);
       if (token && canDragToken(token)) {
         dragRef.current = {
           tokenId: token.id,
@@ -566,9 +610,6 @@ export function BoardCanvas(props: BoardCanvasProps) {
           moved: false,
         };
         canvas.setPointerCapture(e.pointerId);
-      } else if (token) {
-        // чужой токен для игрока — только выбор
-        p.onSelectToken(token.id);
       }
     }
   };
@@ -612,6 +653,27 @@ export function BoardCanvas(props: BoardCanvasProps) {
     }
   };
 
+  /** Клик без перемещения: перебор стопки по кругу либо выбор/снятие выбора. */
+  const handleClickPick = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const view = viewRef.current;
+    if (!view) return;
+    const p = propsRef.current;
+    const { x, y } = toLocal(e);
+    const world = screenToWorld(view, x, y);
+    const hitIds = hitTestTokens(p.tokens, p.board.cellSize, world.x, world.y);
+    if (hitIds.length === 0) return;
+    const selectedId = p.selectedTokenId;
+    if (hitIds.length > 1) {
+      // Стопка: следующий за выбранным; без выбора — верхний.
+      const idx = selectedId !== null ? hitIds.indexOf(selectedId) : -1;
+      const nextId = idx >= 0 ? hitIds[(idx + 1) % hitIds.length] : hitIds[hitIds.length - 1];
+      p.onSelectToken(nextId);
+    } else {
+      const onlyId = hitIds[0];
+      p.onSelectToken(selectedId === onlyId ? null : onlyId);
+    }
+  };
+
   const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (panRef.current && panRef.current.pointerId === e.pointerId) {
@@ -631,11 +693,16 @@ export function BoardCanvas(props: BoardCanvasProps) {
         return;
       }
       if (!drag.moved) {
-        // клик без перемещения — выбор токена
-        p.onSelectToken(p.selectedTokenId === token.id ? null : token.id);
+        handleClickPick(e);
       } else if (drag.cellX !== drag.startCellX || drag.cellY !== drag.startCellY) {
         p.onTokenDrop(token, drag.cellX, drag.cellY);
       }
+      markDirty();
+      return;
+    }
+    // Клик по недрагаемому (чужому) токену: drag не начинался, выбор — здесь.
+    if (e.button === 0) {
+      handleClickPick(e);
       markDirty();
     }
   };

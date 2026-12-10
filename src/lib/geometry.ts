@@ -113,6 +113,27 @@ export function hitTestToken(
   return null;
 }
 
+/**
+ * Все токены под точкой в порядке отрисовки (низ → верх). Основа перебора
+ * стопки: повторный клик по куче токенов выбирает следующий за текущим.
+ */
+export function hitTestTokens(
+  tokens: ReadonlyArray<{ id: number; cellX: number; cellY: number; size: number }>,
+  cellSize: number,
+  wx: number,
+  wy: number,
+): number[] {
+  const out: number[] = [];
+  for (const t of tokens) {
+    const c = tokenCenterWorld(t, cellSize);
+    const r = (t.size * cellSize) / 2;
+    const dx = wx - c.x;
+    const dy = wy - c.y;
+    if (dx * dx + dy * dy <= r * r) out.push(t.id);
+  }
+  return out;
+}
+
 /** true, если событие клавиатуры пришло из поля ввода — перехватывать нельзя. */
 export function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
