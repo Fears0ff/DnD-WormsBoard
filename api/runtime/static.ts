@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 type App = Hono<{ Bindings: HttpBindings }>;
+let cachedIndexHtml: string | null = null;
 
 /**
  * Production static serving anchored to the bundle, not process.cwd().
@@ -20,7 +21,9 @@ export function serveStaticFiles(app: App): void {
     if (!accept.includes("text/html")) {
       return c.json({ error: "Not Found" }, 404);
     }
-    const indexPath = path.resolve(distPath, "index.html");
-    return c.html(fs.readFileSync(indexPath, "utf8"));
+    if (cachedIndexHtml === null) {
+      cachedIndexHtml = fs.readFileSync(path.resolve(distPath, "index.html"), "utf8");
+    }
+    return c.html(cachedIndexHtml);
   });
 }

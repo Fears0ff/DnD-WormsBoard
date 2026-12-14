@@ -36,14 +36,8 @@ export function startHttpServer(
     });
   });
 
-  const address = server.address();
-  const boundPort =
-    typeof address === "object" && address !== null ? address.port : port;
-  const displayHost = hostname === "0.0.0.0" || hostname === "::" ? "localhost" : hostname;
-  log.info(`Server running on http://${displayHost}:${boundPort}/`);
-
-  return {
-    port: boundPort,
+  const running: RunningServer = {
+    port,
     hub,
     close: () =>
       new Promise<void>((resolve) => {
@@ -51,4 +45,11 @@ export function startHttpServer(
         server.close(() => resolve());
       }),
   };
+  server.once("listening", () => {
+    const address = server.address();
+    running.port = typeof address === "object" && address !== null ? address.port : port;
+    const displayHost = hostname === "0.0.0.0" || hostname === "::" ? "localhost" : hostname;
+    log.info(`Server running on http://${displayHost}:${running.port}/`);
+  });
+  return running;
 }

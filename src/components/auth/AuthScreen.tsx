@@ -153,7 +153,7 @@ export function AuthScreen() {
 
               <TabsContent value="register" className="mt-0">
                 <div className="space-y-1.5">
-                  <Label htmlFor="inviteCode" className="text-xs">Код приглашения</Label>
+                  <Label htmlFor="inviteCode" className="text-xs">Код приглашения или первичной настройки</Label>
                   <Input
                     id="inviteCode"
                     autoComplete="off"
@@ -180,8 +180,8 @@ export function AuthScreen() {
               <TabsContent value="register" className="mt-0">
                 <p className="text-center text-[11px] leading-relaxed text-muted-foreground">
                   Регистрация — по коду приглашения, который выдаёт мастер.
-                  Первый зарегистрированный пользователь становится мастером
-                  и может зарегистрироваться без кода.
+                  Первый пользователь становится мастером; на публичном сервере
+                  для этого нужен код из BOOTSTRAP_CODE, локально код не нужен.
                 </p>
               </TabsContent>
             </form>

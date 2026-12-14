@@ -39,15 +39,35 @@ export function useGameSync(enabled: boolean, boardId?: number, campaignId?: num
   useEffect(() => {
     if (!enabled) return;
     const rt = new GameRealtime(realtimeUrl());
+    let gameTimer: ReturnType<typeof setTimeout> | null = null;
+    let compendiumTimer: ReturnType<typeof setTimeout> | null = null;
+    const invalidateGame = () => {
+      if (gameTimer !== null) return;
+      gameTimer = setTimeout(() => {
+        gameTimer = null;
+        void queryClient.invalidateQueries({ queryKey: [...gameStateKey] });
+      }, 50);
+    };
+    const invalidateCompendium = () => {
+      if (compendiumTimer !== null) return;
+      compendiumTimer = setTimeout(() => {
+        compendiumTimer = null;
+        void queryClient.invalidateQueries({ queryKey: [...compendiumListKey] });
+      }, 50);
+    };
     const offStatus = rt.onStatus(setWsStatus);
     const offOpen = rt.onOpen(() => {
       // закрываем окно между HTTP-снимком и подпиской
+      if (gameTimer !== null) clearTimeout(gameTimer);
+      if (compendiumTimer !== null) clearTimeout(compendiumTimer);
+      gameTimer = null;
+      compendiumTimer = null;
       void queryClient.invalidateQueries({ queryKey: [...gameStateKey] });
       void queryClient.invalidateQueries({ queryKey: [...compendiumListKey] });
     });
     const offMessage = rt.onMessage((msg) => {
       if (msg.type === "compendium.changed") {
-        void queryClient.invalidateQueries({ queryKey: [...compendiumListKey] });
+        invalidateCompendium();
         return;
       }
       if (msg.type !== "game.changed") return;
@@ -59,13 +79,15 @@ export function useGameSync(enabled: boolean, boardId?: number, campaignId?: num
       ) {
         return;
       }
-      void queryClient.invalidateQueries({ queryKey: [...gameStateKey] });
+      invalidateGame();
     });
     rt.start();
     return () => {
       offStatus();
       offOpen();
       offMessage();
+      if (gameTimer !== null) clearTimeout(gameTimer);
+      if (compendiumTimer !== null) clearTimeout(compendiumTimer);
       rt.dispose();
       setWsStatus("closed");
     };

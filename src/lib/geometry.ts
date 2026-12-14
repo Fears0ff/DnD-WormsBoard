@@ -73,7 +73,8 @@ export function fitView(
   const worldH = board.gridHeight * board.cellSize;
   const availW = Math.max(64, viewportWidth - padding * 2);
   const availH = Math.max(64, viewportHeight - padding * 2);
-  const scale = clampScale(Math.min(availW / worldW, availH / worldH));
+  const fitScale = Math.min(availW / worldW, availH / worldH);
+  const scale = Number.isFinite(fitScale) && fitScale > 0 ? Math.min(MAX_SCALE, fitScale) : 1;
   return {
     scale,
     x: (viewportWidth - worldW * scale) / 2,

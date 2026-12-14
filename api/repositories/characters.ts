@@ -9,7 +9,6 @@ import {
 import type { GameRole } from "../../contracts/constants";
 import {
   characterSheetDataSchema,
-  createDefaultSheetData,
   type CharacterDto,
   type CharacterSheetData,
   type CharacterSummaryDto,
@@ -17,17 +16,9 @@ import {
 
 type Db = DbHandle;
 
-/**
- * Sheet JSON stored before this code shipped (or hand-edited DBs) may not
- * validate; degrade to a default sheet instead of crashing reads. All writes
- * go through mergeSheetData, so stored data is always valid going forward.
- */
+/** Corrupt stored data must surface instead of being replaced by defaults. */
 export function parseSheetJson(json: string): CharacterSheetData {
-  try {
-    return characterSheetDataSchema.parse(JSON.parse(json));
-  } catch {
-    return createDefaultSheetData();
-  }
+  return characterSheetDataSchema.parse(JSON.parse(json));
 }
 
 export function toCharacterSummaryDto(row: CharacterRow): CharacterSummaryDto {

@@ -102,7 +102,8 @@ export function parseInitiative(json: string): InitiativeEntry[] {
         item &&
         typeof item === "object" &&
         Number.isInteger((item as InitiativeEntry).tokenId) &&
-        typeof (item as InitiativeEntry).value === "number"
+        typeof (item as InitiativeEntry).value === "number" &&
+        Number.isFinite((item as InitiativeEntry).value)
       ) {
         const entry = item as InitiativeEntry;
         out.push({ tokenId: entry.tokenId, value: entry.value });

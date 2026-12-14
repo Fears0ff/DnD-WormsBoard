@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { HttpBindings } from "@hono/node-server";
+import { getConnInfo } from "@hono/node-server/conninfo";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "./router";
 import { createContext } from "./context";
@@ -61,9 +62,15 @@ app.use("*", async (c, next) => {
 // /api/log keeps its own 64KB caps in lib/clientlog.ts, so it needs no middleware.
 app.use("/api/trpc/*", bodyLimit({ maxSize: 50 * 1024 * 1024 }));
 app.use("/api/trpc/*", async (c) => {
+  const headers = new Headers(c.req.raw.headers);
+  try {
+    headers.set("x-dnd-client-ip", getConnInfo(c).remote.address ?? "unknown");
+  } catch {
+    headers.set("x-dnd-client-ip", "unknown");
+  }
   return fetchRequestHandler({
     endpoint: "/api/trpc",
-    req: c.req.raw,
+    req: new Request(c.req.raw, { headers }),
     router: appRouter,
     createContext,
   });
@@ -83,7 +90,7 @@ app.post(
 app.get("/api/health", (c) => {
   try {
     getSqlite().prepare("SELECT 1 AS ok").get();
-    return c.json({ ok: true, status: "ok" });
+    return c.json({ ok: true, status: "ok", app: env.appId });
   } catch (err) {
     log.error("health check failed", {
       error: err instanceof Error ? err.message : String(err),

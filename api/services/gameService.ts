@@ -198,6 +198,17 @@ function requireActiveBoard(db: DbHandle): BoardRow {
   return board;
 }
 
+function assertTokenInsideBoard(
+  board: BoardRow,
+  cellX: number,
+  cellY: number,
+  size: number,
+): void {
+  if (cellX < 0 || cellY < 0 || cellX + size > board.gridWidth || cellY + size > board.gridHeight) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Token must remain inside the board" });
+  }
+}
+
 export function getGameState(
   db: DbHandle,
   user: UserRow,
@@ -403,10 +414,11 @@ export function updateBoardGrid(
     // Shrinking never deletes or strands tokens: move only those whose
     // footprint would cross the new edge to the nearest valid cell.
     for (const token of listTokensByBoard(tx, id)) {
-      const cellX = Math.max(0, Math.min(token.cellX, Math.ceil(gridWidth - token.size)));
-      const cellY = Math.max(0, Math.min(token.cellY, Math.ceil(gridHeight - token.size)));
-      if (cellX !== token.cellX || cellY !== token.cellY) {
-        updateTokenRow(tx, token.id, { cellX, cellY });
+      const size = Math.min(token.size, gridWidth, gridHeight);
+      const cellX = Math.max(0, Math.min(token.cellX, Math.floor(gridWidth - size)));
+      const cellY = Math.max(0, Math.min(token.cellY, Math.floor(gridHeight - size)));
+      if (cellX !== token.cellX || cellY !== token.cellY || size !== token.size) {
+        updateTokenRow(tx, token.id, { cellX, cellY, size });
       }
     }
     const row = setBoardGridSettings(tx, id, {
@@ -544,6 +556,10 @@ export function addToken(
       input.boardId !== undefined
         ? requireBoard(t, input.boardId)
         : requireActiveBoard(t);
+    const size = input.size ?? 1;
+    const cellX = input.cellX ?? Math.floor((board.gridWidth - size) / 2);
+    const cellY = input.cellY ?? Math.floor((board.gridHeight - size) / 2);
+    assertTokenInsideBoard(board, cellX, cellY, size);
     const binding = resolveTokenBinding(
       t,
       input.kind,
@@ -570,11 +586,11 @@ export function addToken(
       label: input.label,
       ownerId,
       // New tokens appear at the center of the target board by default.
-      cellX: input.cellX ?? Math.floor(board.gridWidth / 2),
-      cellY: input.cellY ?? Math.floor(board.gridHeight / 2),
+      cellX,
+      cellY,
       hp,
       maxHp,
-      size: input.size ?? 1,
+      size,
       invisible: input.invisible ?? false,
       characterId: binding.characterId,
       compendiumId: binding.compendiumId,
@@ -598,6 +614,7 @@ export async function updateToken(
     if (!token) {
       throw new TRPCError({ code: "NOT_FOUND", message: "Token not found" });
     }
+    const board = requireBoard(t, token.boardId);
     const nextKind = input.kind ?? token.kind;
     const kindChanged = nextKind !== token.kind;
     let nextCharacterId =
@@ -648,6 +665,10 @@ export async function updateToken(
     if (nextCompendiumId !== null) nextImageKey = null;
     assertMediaAssetExists(t, nextImageKey);
     if (nextImageKey !== token.imageKey) replacedKey = token.imageKey;
+    const nextSize = input.size ?? token.size;
+    const nextCellX = input.cellX ?? token.cellX;
+    const nextCellY = input.cellY ?? token.cellY;
+    assertTokenInsideBoard(board, nextCellX, nextCellY, nextSize);
 
     const row = updateTokenRow(t, input.id, {
       ...(input.label !== undefined ? { label: input.label } : {}),
@@ -657,10 +678,10 @@ export async function updateToken(
       compendiumId: nextCompendiumId,
       hp: nextHp,
       maxHp: nextMaxHp,
-      ...(input.size !== undefined ? { size: input.size } : {}),
+      size: nextSize,
       ...(input.invisible !== undefined ? { invisible: input.invisible } : {}),
-      ...(input.cellX !== undefined ? { cellX: input.cellX } : {}),
-      ...(input.cellY !== undefined ? { cellY: input.cellY } : {}),
+      cellX: nextCellX,
+      cellY: nextCellY,
       imageKey: nextImageKey,
     });
     if (!row) {
@@ -704,17 +725,7 @@ export function moveToken(
         message: "Token is not on the active board",
       });
     }
-    if (
-      input.cellX < 0 ||
-      input.cellY < 0 ||
-      input.cellX + token.size > board.gridWidth ||
-      input.cellY + token.size > board.gridHeight
-    ) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "Token must remain inside the board",
-      });
-    }
+    assertTokenInsideBoard(board, input.cellX, input.cellY, token.size);
     const row = updateTokenRow(t, token.id, {
       cellX: input.cellX,
       cellY: input.cellY,

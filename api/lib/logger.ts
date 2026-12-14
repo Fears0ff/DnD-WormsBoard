@@ -35,48 +35,40 @@ const LOG_MAX_BYTES = 8 * 1024 * 1024;
 
 let bytesWritten = 0;
 let sizeKnown = false;
+let fileQueue: Promise<void> = Promise.resolve();
 
-// enforceBudget truncates the file once it exceeds LOG_MAX_BYTES. Doing it here
-// (on the write path) rather than with a timer keeps the bound independent of
-// whether anything else in the process is still alive — the failure mode being
-// guarded is a runaway writer, which by definition keeps calling in.
-function enforceBudget(lineLength: number): void {
-  if (!sizeKnown) {
+// File operations are serialized without blocking the event loop. The byte
+// budget is checked before each append; oversized logs are truncated to a marker.
+function queueLine(line: string): void {
+  const text = line + "\n";
+  const lineBytes = Buffer.byteLength(text, "utf8");
+  fileQueue = fileQueue.then(async () => {
     try {
-      bytesWritten = fs.statSync(LOG_FILE).size;
+      await fs.promises.mkdir(LOG_DIR, { recursive: true });
+      if (!sizeKnown) {
+        try {
+          bytesWritten = (await fs.promises.stat(LOG_FILE)).size;
+        } catch {
+          bytesWritten = 0;
+        }
+        sizeKnown = true;
+      }
+      if (bytesWritten + lineBytes > LOG_MAX_BYTES) {
+        const marker = JSON.stringify({
+          ts: new Date().toISOString(),
+          level: "warn",
+          msg: "app.log exceeded its size budget; truncated",
+          maxBytes: LOG_MAX_BYTES,
+        }) + "\n";
+        await fs.promises.writeFile(LOG_FILE, marker, "utf8");
+        bytesWritten = Buffer.byteLength(marker, "utf8");
+      }
+      await fs.promises.appendFile(LOG_FILE, text, "utf8");
+      bytesWritten += lineBytes;
     } catch {
-      bytesWritten = 0;
+      // Best-effort sink; never let logging break a request.
     }
-    sizeKnown = true;
-  }
-  if (bytesWritten + lineLength <= LOG_MAX_BYTES) return;
-  try {
-    fs.writeFileSync(
-      LOG_FILE,
-      JSON.stringify({
-        ts: new Date().toISOString(),
-        level: "warn",
-        msg: "app.log exceeded its size budget; truncated",
-        maxBytes: LOG_MAX_BYTES,
-      }) + "\n"
-    );
-  } catch {
-    // If we cannot truncate, keep appending: losing old lines is better than
-    // losing the process's ability to log at all.
-    return;
-  }
-  bytesWritten = 0;
-}
-
-let dirReady = false;
-function ensureDir(): void {
-  if (dirReady) return;
-  try {
-    fs.mkdirSync(LOG_DIR, { recursive: true });
-    dirReady = true;
-  } catch {
-    // A read-only or missing /tmp must not crash the app; stdout still works.
-  }
+  });
 }
 
 type Level = "debug" | "info" | "warn" | "error";
@@ -120,14 +112,7 @@ function write(level: Level, msg: string, ctx?: Record<string, unknown>): void {
   // under some defaults, which would drop the line from stdout too.
   else console.log(line);
 
-  ensureDir();
-  try {
-    enforceBudget(line.length + 1);
-    fs.appendFileSync(LOG_FILE, line + "\n");
-    bytesWritten += line.length + 1;
-  } catch {
-    // Best-effort sink; never let logging break a request.
-  }
+  queueLine(line);
 }
 
 // appendLine is the sink the client-log endpoint writes through, so browser
@@ -143,14 +128,7 @@ export function appendLine(line: string): void {
   } catch {
     // stdout is best-effort too.
   }
-  ensureDir();
-  try {
-    enforceBudget(line.length + 1);
-    fs.appendFileSync(LOG_FILE, line + "\n");
-    bytesWritten += line.length + 1;
-  } catch {
-    // Best-effort.
-  }
+  queueLine(line);
 }
 
 export const log = {

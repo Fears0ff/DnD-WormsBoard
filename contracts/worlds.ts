@@ -90,6 +90,7 @@ export type WorldEntityCreateInput = z.infer<typeof worldEntityCreateInputSchema
 
 export const worldEntityUpdateInputSchema = z.object({
   id: idSchema,
+  expectedVersion: z.number().int().min(1),
   parentId: idSchema.nullable().optional(),
   factionId: idSchema.nullable().optional(),
   name: nameSchema.optional(),

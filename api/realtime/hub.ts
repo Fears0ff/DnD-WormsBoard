@@ -66,11 +66,13 @@ export function createGameHub(
 ): GameHub {
   const heartbeatMs =
     options.heartbeatIntervalMs ?? WS_HEARTBEAT_INTERVAL_MS;
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
   const alive = new WeakSet<WebSocket>();
+  const requests = new WeakMap<WebSocket, IncomingMessage>();
 
-  wss.on("connection", (ws) => {
+  wss.on("connection", (ws, req) => {
     alive.add(ws);
+    requests.set(ws, req);
     ws.on("pong", () => alive.add(ws));
     ws.on("error", () => {
       // a broken client socket must not take the hub down
@@ -84,6 +86,12 @@ export function createGameHub(
         continue;
       }
       alive.delete(ws);
+      const req = requests.get(ws);
+      if (req) {
+        void authorize(req).then((userId) => {
+          if (userId === null && ws.readyState === WebSocket.OPEN) ws.close(1008, "Unauthorized");
+        }).catch(() => ws.terminate());
+      }
       try {
         ws.ping();
       } catch {
@@ -125,6 +133,7 @@ export function createGameHub(
     }
     authorize(req)
       .then((userId) => {
+        if (socket.destroyed) return;
         if (userId === null) {
           rejectUpgrade(socket, 401, "Unauthorized");
           return;
@@ -144,8 +153,13 @@ export function createGameHub(
   function broadcast(event: WsServerEvent): void {
     const payload = JSON.stringify(event);
     for (const ws of wss.clients) {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(payload);
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      try {
+        ws.send(payload, (err) => {
+          if (err) ws.terminate();
+        });
+      } catch {
+        ws.terminate();
       }
     }
   }

@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { AppDatabase, DbHandle } from "../../db/connection";
-import { compendiumItems, type UserRow } from "../../db/schema";
+import { compendiumItems, mediaAssets, type MediaAssetRow, type UserRow } from "../../db/schema";
 import type { MediaAssetDto, UploadImageInput } from "../../contracts/media";
 import type { MediaBackend } from "../../contracts/constants";
 import { log } from "../lib/logger";
@@ -11,6 +11,7 @@ import {
   getStorageForBackend,
 } from "../storage";
 import { StorageObjectNotFoundError, type ImageStorage } from "../storage/types";
+import { hitRateLimit } from "./rateLimit";
 import {
   MediaValidationError,
   generateImageKey,
@@ -18,12 +19,12 @@ import {
 } from "../storage/validate";
 import { mediaKeySchema } from "../../contracts/game";
 import {
-  countMediaReferences,
   deleteMediaAssetRowIfUnreferenced,
   findMediaAsset,
   insertMediaAsset,
-  isWorldMediaVisible,
+  isMediaVisible,
   listUnreferencedAssetsOlderThan,
+  restoreMediaAssetRow,
   toMediaAssetDto,
 } from "../repositories/media";
 
@@ -33,13 +34,16 @@ import {
  * Transaction semantics: the storage object is written first, then the
  * media_assets row is inserted in a transaction; if the insert fails the
  * object is deleted best-effort (compensation is logged, never silent).
- * Deletion is best-effort per plan §8.3: a storage delete failure never
- * rolls back a finished game mutation — it is logged, the row is kept, and
- * the next orphan cleanup retries the file delete.
+ * Deletion is best-effort per plan §8.3: the unreferenced row is removed
+ * first so foreign keys block new attachments, then the object is deleted.
+ * If storage deletion fails, the row is restored and cleanup retries later.
  */
 
 /** Orphaned uploads are collected after 24h (plan §8.3.4). */
 export const ORPHAN_CLEANUP_AGE_MS = 24 * 60 * 60 * 1000;
+const USER_MEDIA_LIMIT_BYTES = 250 * 1024 * 1024;
+const MAX_ACTIVE_UPLOADS = 8;
+let activeUploads = 0;
 
 function toUploadError(err: MediaValidationError): TRPCError {
   return new TRPCError({
@@ -67,7 +71,7 @@ function assertUploadRights(db: DbHandle, user: UserRow, input: UploadImageInput
     }
     return;
   }
-  if (input.purpose === "world") return;
+  if (input.purpose === "world" || input.purpose === "characterSheet") return;
   if (input.purpose !== "compendium" || input.compendiumId === undefined) {
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -97,55 +101,69 @@ export async function uploadImage(
   input: UploadImageInput,
 ): Promise<MediaAssetDto> {
   assertUploadRights(db, user, input);
-
-  let bytes: Uint8Array;
-  try {
-    bytes = Buffer.from(input.dataBase64, "base64");
-  } catch {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid base64 payload" });
+  hitRateLimit(`media:upload:${user.id}`, 30, 60_000);
+  if (activeUploads >= MAX_ACTIVE_UPLOADS) {
+    throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Too many active uploads" });
   }
-  let info;
+  activeUploads += 1;
   try {
-    info = validateImageBytes(bytes);
-  } catch (err) {
-    if (err instanceof MediaValidationError) throw toUploadError(err);
-    throw err;
-  }
-
-  const backend: MediaBackend = getMediaBackend();
-  const storage: ImageStorage = getImageStorage();
-  const requestedKey = generateImageKey(info.mime);
-
-  // Storage first, DB row second; on DB failure the object is compensated.
-  const stored = await storage.put({
-    key: requestedKey,
-    bytes,
-    mime: info.mime,
-    width: info.width,
-    height: info.height,
-  });
-  try {
-    const row = db.transaction((tx) =>
-      insertMediaAsset(tx, {
-        key: stored.key,
-        backend,
-        uploadedBy: user.id,
-        mime: info.mime,
-        size: bytes.length,
-      }),
-    );
-    return toMediaAssetDto(row, info.width, info.height);
-  } catch (err) {
+    let bytes: Uint8Array;
     try {
-      await storage.delete(stored.key);
-    } catch (cleanupErr) {
-      log.error("media upload compensation failed", {
-        key: stored.key,
-        backend,
-        error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
-      });
+      bytes = Buffer.from(input.dataBase64, "base64");
+    } catch {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid base64 payload" });
     }
-    throw err;
+    const used = db.select({
+      value: sql<number>`coalesce(sum(${mediaAssets.size}), 0)`,
+    }).from(mediaAssets).where(eq(mediaAssets.uploadedBy, user.id)).get()?.value ?? 0;
+    if (Number(used) + bytes.length > USER_MEDIA_LIMIT_BYTES) {
+      throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: "User media quota exceeded" });
+    }
+    let info;
+    try {
+      info = validateImageBytes(bytes);
+    } catch (err) {
+      if (err instanceof MediaValidationError) throw toUploadError(err);
+      throw err;
+    }
+
+    const backend: MediaBackend = getMediaBackend();
+    const storage: ImageStorage = getImageStorage();
+    const requestedKey = generateImageKey(info.mime);
+
+    // Storage first, DB row second; on DB failure the object is compensated.
+    const stored = await storage.put({
+      key: requestedKey,
+      bytes,
+      mime: info.mime,
+      width: info.width,
+      height: info.height,
+    });
+    try {
+      const row = db.transaction((tx) =>
+        insertMediaAsset(tx, {
+          key: stored.key,
+          backend,
+          uploadedBy: user.id,
+          mime: info.mime,
+          size: bytes.length,
+        }),
+      );
+      return toMediaAssetDto(row, info.width, info.height);
+    } catch (err) {
+      try {
+        await storage.delete(stored.key);
+      } catch (cleanupErr) {
+        log.error("media upload compensation failed", {
+          key: stored.key,
+          backend,
+          error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
+        });
+      }
+      throw err;
+    }
+  } finally {
+    activeUploads -= 1;
   }
 }
 
@@ -168,7 +186,7 @@ export async function readBoardImage(
   if (!parsed.success) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid image key" });
   }
-  if (!isWorldMediaVisible(db, key, user.id, user.gameRole === "master")) {
+  if (!isMediaVisible(db, key, user.id, user.gameRole === "master")) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Image not found" });
   }
   const row = findMediaAsset(db, key);
@@ -192,31 +210,43 @@ export async function readBoardImage(
 
 /**
  * Best-effort deletion after a reference was replaced/removed (plan §8.3.3,
- * §8.3.5). Never throws: storage failures are logged and the row is kept so
- * the orphan cleanup retries the file delete. Returns true when the asset is
- * fully gone (row + object).
+ * §8.3.5). Never throws: storage failures are logged and the row is restored
+ * so orphan cleanup retries the delete. Returns true when the asset is fully
+ * gone (row + object).
  */
+function restoreAfterDeleteFailure(db: AppDatabase, row: MediaAssetRow, err: unknown): void {
+  try {
+    db.transaction((tx) => restoreMediaAssetRow(tx, row));
+  } catch (restoreErr) {
+    log.error("media row restoration failed", {
+      key: row.key,
+      error: restoreErr instanceof Error ? restoreErr.message : String(restoreErr),
+    });
+  }
+  log.error("media file deletion failed; row restored for cleanup retry", {
+    key: row.key,
+    backend: row.backend,
+    error: err instanceof Error ? err.message : String(err),
+  });
+}
+
 export async function deleteAssetIfUnreferenced(
   db: AppDatabase,
   key: string,
 ): Promise<boolean> {
-  const referenced = db.transaction((tx) => countMediaReferences(tx, key) > 0);
-  if (referenced) return false;
   const row = findMediaAsset(db, key);
   if (!row) return true;
+  // Remove the FK target first. Until the file is deleted, new references
+  // cannot be created; on storage failure the original row is restored.
+  const claimed = db.transaction((tx) => deleteMediaAssetRowIfUnreferenced(tx, key));
+  if (!claimed) return false;
   try {
     await getStorageForBackend(row.backend).delete(key);
+    return true;
   } catch (err) {
-    log.error("media file deletion failed; row kept for cleanup retry", {
-      key,
-      backend: row.backend,
-      error: err instanceof Error ? err.message : String(err),
-    });
+    restoreAfterDeleteFailure(db, row, err);
     return false;
   }
-  // The row delete re-checks references atomically, so a reference created
-  // concurrently can never be orphaned.
-  return db.transaction((tx) => deleteMediaAssetRowIfUnreferenced(tx, key));
 }
 
 export interface OrphanCleanupResult {
@@ -227,8 +257,8 @@ export interface OrphanCleanupResult {
 
 /**
  * Background orphan cleanup (plan §8.3.4/5): unreferenced assets older than
- * 24h are deleted file-first; rows survive file-delete failures so the next
- * run retries. Never throws.
+ * 24h are claimed by deleting their rows, then removed from storage. Failed
+ * storage deletions restore the row for the next run. Never throws.
  */
 export async function cleanupOrphanedAssets(
   db: AppDatabase,
@@ -243,21 +273,17 @@ export async function cleanupOrphanedAssets(
     failed: 0,
   };
   for (const orphan of orphans) {
-    try {
-      await getStorageForBackend(orphan.backend).delete(orphan.key);
-    } catch (err) {
-      result.failed += 1;
-      log.error("orphan media cleanup: file deletion failed; will retry", {
-        key: orphan.key,
-        backend: orphan.backend,
-        error: err instanceof Error ? err.message : String(err),
-      });
-      continue;
-    }
-    const removed = db.transaction((tx) =>
+    const claimed = db.transaction((tx) =>
       deleteMediaAssetRowIfUnreferenced(tx, orphan.key),
     );
-    if (removed) result.removed += 1;
+    if (!claimed) continue;
+    try {
+      await getStorageForBackend(orphan.backend).delete(orphan.key);
+      result.removed += 1;
+    } catch (err) {
+      result.failed += 1;
+      restoreAfterDeleteFailure(db, orphan, err);
+    }
   }
   if (result.removed > 0 || result.failed > 0) {
     log.info("orphan media cleanup finished", { ...result, cutoff });

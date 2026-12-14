@@ -258,6 +258,7 @@ export function updateWorldEntityRow(
   db: DbHandle,
   id: number,
   patch: Partial<Omit<WorldEntityRow, "id" | "createdAt" | "updatedAt" | "version" | "searchLower">>,
+  expectedVersion?: number,
 ): WorldEntityRow | undefined {
   let searchLower: string | undefined;
   if (patch.name !== undefined || patch.description !== undefined || patch.race !== undefined || patch.role !== undefined) {
@@ -275,7 +276,10 @@ export function updateWorldEntityRow(
     ...patch,
     ...(searchLower !== undefined ? { searchLower } : {}),
     version: sql`${worldEntities.version} + 1`, updatedAt: Date.now(),
-  }).where(eq(worldEntities.id, id)).returning().get();
+  }).where(and(
+    eq(worldEntities.id, id),
+    ...(expectedVersion !== undefined ? [eq(worldEntities.version, expectedVersion)] : []),
+  )).returning().get();
 }
 
 export function deleteWorldEntityRow(db: DbHandle, id: number): void {

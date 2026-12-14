@@ -293,11 +293,28 @@ export async function fetchLssAvatarBytes(url: string): Promise<Uint8Array> {
   if (declared > AVATAR_MAX_BYTES) {
     throw new LssImportError("Аватар слишком большой (более 5 МиБ).");
   }
-  const buf = new Uint8Array(await res.arrayBuffer());
-  if (buf.length > AVATAR_MAX_BYTES) {
-    throw new LssImportError("Аватар слишком большой (более 5 МиБ).");
+  if (!res.body) throw new LssImportError("Сервер аватаров вернул пустой ответ.");
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > AVATAR_MAX_BYTES) {
+        await reader.cancel();
+        throw new LssImportError("Аватар слишком большой (более 5 МиБ).");
+      }
+      chunks.push(value);
+    }
+  } catch (err) {
+    if (err instanceof LssImportError) throw err;
+    throw new LssImportError("Не удалось прочитать аватар.");
+  } finally {
+    reader.releaseLock();
   }
-  return buf;
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), total);
 }
 
 /* --------------------------------- mapping --------------------------------- */

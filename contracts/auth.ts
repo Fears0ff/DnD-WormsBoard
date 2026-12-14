@@ -17,7 +17,7 @@ export const registerInputSchema = z.object({
   login: loginSchema,
   password: passwordSchema,
   displayName: displayNameSchema.optional(),
-  // Required for everyone except the very first user (who becomes master).
+  // Player invite, or BOOTSTRAP_CODE for the first user on a public production host.
   inviteCode: inviteCodeSchema.optional(),
 });
 export type RegisterInput = z.infer<typeof registerInputSchema>;

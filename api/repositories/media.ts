@@ -1,4 +1,4 @@
-import { and, eq, lt, sql } from "drizzle-orm";
+import { and, count, eq, inArray, lt, ne, or, sql } from "drizzle-orm";
 import type { DbHandle } from "../../db/connection";
 import {
   boards,
@@ -52,36 +52,18 @@ export function insertMediaAsset(
  * compendium_items.image_key and characters.portrait_key.
  */
 export function countMediaReferences(db: Db, key: string): number {
-  const viaBoards = db
-    .select({ id: boards.id })
-    .from(boards)
-    .where(eq(boards.backgroundKey, key))
-    .all().length;
-  const viaTokens = db
-    .select({ id: tokens.id })
-    .from(tokens)
-    .where(eq(tokens.imageKey, key))
-    .all().length;
-  const viaCompendium = db
-    .select({ id: compendiumItems.id })
-    .from(compendiumItems)
-    .where(eq(compendiumItems.imageKey, key))
-    .all().length;
-  const viaCharacters = db
-    .select({ id: characters.id })
-    .from(characters)
-    .where(eq(characters.portraitKey, key))
-    .all().length;
-  const viaWorldEntities = db
-    .select({ id: worldEntities.id })
-    .from(worldEntities)
-    .where(eq(worldEntities.imageKey, key))
-    .all().length;
-  const viaWorldMaps = db
-    .select({ entityId: worldEntityMaps.entityId })
-    .from(worldEntityMaps)
-    .where(eq(worldEntityMaps.imageKey, key))
-    .all().length;
+  const viaBoards = db.select({ value: count() }).from(boards)
+    .where(eq(boards.backgroundKey, key)).get()?.value ?? 0;
+  const viaTokens = db.select({ value: count() }).from(tokens)
+    .where(eq(tokens.imageKey, key)).get()?.value ?? 0;
+  const viaCompendium = db.select({ value: count() }).from(compendiumItems)
+    .where(eq(compendiumItems.imageKey, key)).get()?.value ?? 0;
+  const viaCharacters = db.select({ value: count() }).from(characters)
+    .where(eq(characters.portraitKey, key)).get()?.value ?? 0;
+  const viaWorldEntities = db.select({ value: count() }).from(worldEntities)
+    .where(eq(worldEntities.imageKey, key)).get()?.value ?? 0;
+  const viaWorldMaps = db.select({ value: count() }).from(worldEntityMaps)
+    .where(eq(worldEntityMaps.imageKey, key)).get()?.value ?? 0;
   return viaBoards + viaTokens + viaCompendium + viaCharacters + viaWorldEntities + viaWorldMaps;
 }
 
@@ -121,18 +103,53 @@ export function deleteMediaAssetRowIfUnreferenced(db: Db, key: string): boolean 
   return Number(res.changes) > 0;
 }
 
-export function isWorldMediaVisible(db: Db, key: string, userId: number, isMaster: boolean): boolean {
+export function isMediaVisible(db: Db, key: string, userId: number, isMaster: boolean): boolean {
+  const asset = findMediaAsset(db, key);
+  if (!asset) return false;
   if (isMaster) return true;
+
+  let referenced = false;
+  if (db.select({ id: boards.id }).from(boards).where(eq(boards.backgroundKey, key)).get()) {
+    return true;
+  }
+  if (db.select({ id: tokens.id }).from(tokens).where(and(
+    eq(tokens.imageKey, key), eq(tokens.invisible, false),
+  )).get()) return true;
+  if (db.select({ id: tokens.id }).from(tokens).where(eq(tokens.imageKey, key)).get()) {
+    referenced = true;
+  }
+  const card = db.select({ id: compendiumItems.id }).from(compendiumItems).where(and(
+    eq(compendiumItems.imageKey, key),
+    ne(compendiumItems.type, "monster"),
+    or(eq(compendiumItems.visibility, "shared"), eq(compendiumItems.createdBy, userId)),
+  )).get();
+  if (card) return true;
+  if (db.select({ id: compendiumItems.id }).from(compendiumItems)
+    .where(eq(compendiumItems.imageKey, key)).get()) referenced = true;
+  if (db.select({ id: characters.id }).from(characters).where(and(
+    eq(characters.portraitKey, key), eq(characters.ownerId, userId),
+  )).get()) return true;
+  if (db.select({ id: characters.id }).from(characters).where(eq(characters.portraitKey, key)).get()) {
+    referenced = true;
+  }
+
   const direct = db.select().from(worldEntities).where(eq(worldEntities.imageKey, key)).all();
   const maps = db.select({ entityId: worldEntityMaps.entityId }).from(worldEntityMaps)
     .where(eq(worldEntityMaps.imageKey, key)).all();
-  const viaMaps = maps.flatMap((map) => {
-    const row = db.select().from(worldEntities).where(eq(worldEntities.id, map.entityId)).get();
-    return row ? [row] : [];
-  });
-  const references = [...direct, ...viaMaps];
-  if (references.length === 0) return true;
-  return references.some((row) => row.authorId === userId || (row.reviewStatus === "published" && row.visibility === "all"));
+  const viaMaps = maps.length > 0
+    ? db.select().from(worldEntities).where(inArray(worldEntities.id, maps.map((map) => map.entityId))).all()
+    : [];
+  if (direct.length + maps.length > 0) referenced = true;
+  if ([...direct, ...viaMaps].some((row) =>
+    row.authorId === userId || (row.reviewStatus === "published" && row.visibility === "all")
+  )) return true;
+
+  // Unattached uploads remain private to their uploader.
+  return !referenced && asset.uploadedBy === userId;
+}
+
+export function restoreMediaAssetRow(db: Db, row: MediaAssetRow): void {
+  db.insert(mediaAssets).values(row).onConflictDoNothing().run();
 }
 
 export function deleteMediaAssetRow(db: Db, key: string): void {

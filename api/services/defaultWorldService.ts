@@ -47,10 +47,8 @@ async function initialize(db: AppDatabase, user: UserRow): Promise<WorldDto> {
 export function ensureBundledWorld(db: AppDatabase, user: UserRow): Promise<WorldDto> {
   let initialization = initializations.get(db);
   if (!initialization) {
-    initialization = initialize(db, user).catch((error) => {
-      initializations.delete(db);
-      throw error;
-    });
+    // Кэшируем только выполняющуюся инициализацию: мир могут изменить или удалить.
+    initialization = initialize(db, user).finally(() => initializations.delete(db));
     initializations.set(db, initialization);
   }
   return initialization;

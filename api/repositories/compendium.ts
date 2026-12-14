@@ -15,13 +15,9 @@ import type { UserRow } from "../../db/schema";
 
 type Db = DbHandle;
 
-/** Parses the stored JSON payload. Data is validated on every write. */
+/** Parses stored JSON; corruption must not be hidden by an empty payload. */
 function parseCardData(json: string): CompendiumCardData {
-  try {
-    return JSON.parse(json) as CompendiumCardData;
-  } catch {
-    return {} as CompendiumCardData;
-  }
+  return JSON.parse(json) as CompendiumCardData;
 }
 
 /** Maps a DB row to the safe DTO (ISO timestamps, parsed typed payload). */

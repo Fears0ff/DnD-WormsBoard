@@ -91,6 +91,7 @@ export function useVersionedAutosave<S>(
   const errorRef = useRef<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inFlightRef = useRef<Promise<void> | null>(null);
+  const generationRef = useRef(0);
 
   // Колбэки всегда свежие, без перевешивания таймеров.
   const buildPayloadRef = useRef(buildPayload);
@@ -129,7 +130,9 @@ export function useVersionedAutosave<S>(
   }, []);
 
   const runSave = useCallback(async (): Promise<void> => {
+    if (inFlightRef.current) return inFlightRef.current;
     if (!dirtyRef.current || conflictRef.current) return;
+    const generation = generationRef.current;
     const task = (async () => {
       setSaving(true);
       const expectedVersion = versionRef.current ?? 1;
@@ -138,9 +141,12 @@ export function useVersionedAutosave<S>(
       setDirty(false);
       try {
         const result = await saveRef.current(expectedVersion, payload);
-        setVersionBoth(result.version);
-        setErrorBoth(null);
+        if (generation === generationRef.current) {
+          setVersionBoth(result.version);
+          setErrorBoth(null);
+        }
       } catch (err) {
+        if (generation !== generationRef.current) return;
         // Несохранённые правки остаются: они НЕ теряются ни при 409,
         // ни при сетевой ошибке.
         dirtyRef.current = true;
@@ -153,7 +159,7 @@ export function useVersionedAutosave<S>(
           // По HTTP cause не сериализуется: конфликт определяем по коду,
           // номер актуальной версии запрашиваем отдельно.
           const currentVersion = await fetchVersionRef.current();
-          setConflictBoth({ currentVersion });
+          if (generation === generationRef.current) setConflictBoth({ currentVersion });
         } else {
           setErrorBoth(trpcErrorMessage(err, "Не удалось сохранить"));
         }
@@ -165,7 +171,8 @@ export function useVersionedAutosave<S>(
     inFlightRef.current = task;
     await task;
     // Изменения, накопленные во время запроса, — следующим сохранением.
-    if (dirtyRef.current && !conflictRef.current) {
+    // После обычной ошибки ждём явного retry, а не запускаем бесконечный цикл.
+    if (dirtyRef.current && !conflictRef.current && !errorRef.current) {
       await runSave();
     }
   }, [setConflictBoth, setErrorBoth, setVersionBoth, setDirty]);
@@ -202,6 +209,7 @@ export function useVersionedAutosave<S>(
 
   const reset = useCallback(
     (nextVersion: number) => {
+      generationRef.current += 1;
       clearTimer();
       setVersionBoth(nextVersion);
       setDirtyBoth(false);
@@ -212,8 +220,9 @@ export function useVersionedAutosave<S>(
   );
 
   const resolveConflictReload = useCallback(async (): Promise<void> => {
+    const generation = generationRef.current;
     const freshVersion = await reloadRef.current();
-    if (freshVersion === null) return; // не перечиталось — конфликт остаётся
+    if (generation !== generationRef.current || freshVersion === null) return;
     clearTimer();
     setConflictBoth(null);
     setVersionBoth(freshVersion);
@@ -223,12 +232,14 @@ export function useVersionedAutosave<S>(
   const resolveConflictOverwrite = useCallback(async (): Promise<void> => {
     const current = conflictRef.current;
     if (!current) return;
+    const generation = generationRef.current;
     // «Сохранить мою копию»: перезаписываем, стартуя от актуальной версии.
     let nextVersion = current.currentVersion;
     if (nextVersion === null) {
       nextVersion = await fetchVersionRef.current();
-      if (nextVersion === null) return; // версия неизвестна — не перезаписываем
+      if (generation !== generationRef.current || nextVersion === null) return;
     }
+    if (generation !== generationRef.current) return;
     setVersionBoth(nextVersion);
     setConflictBoth(null);
     setDirtyBoth(true);

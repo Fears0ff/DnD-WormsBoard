@@ -645,6 +645,7 @@ export class Storage {
         method: opts.method,
         headers,
         body,
+        signal: AbortSignal.timeout(30_000),
       });
     } catch (e) {
       throw new StorageError(

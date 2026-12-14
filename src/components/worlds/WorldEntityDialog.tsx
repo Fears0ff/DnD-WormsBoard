@@ -70,7 +70,7 @@ export function WorldEntityDialog({ world, type: initialType, entity, onClose, o
       },
       onError: (error: unknown) => toast.error(trpcErrorMessage(error, "Не удалось сохранить запись")),
     };
-    if (entity) update.mutate({ id: entity.id, ...fields }, options);
+    if (entity) update.mutate({ id: entity.id, expectedVersion: entity.version, ...fields }, options);
     else create.mutate({ worldId: world.id, type, ...fields }, options);
   };
   const pending = create.isPending || update.isPending;

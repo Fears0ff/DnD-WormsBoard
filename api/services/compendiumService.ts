@@ -8,6 +8,7 @@ import {
   compendiumCardSchemas,
   toZodIssueSummary,
   validateCompendiumImport,
+  type CompendiumCardData,
   type CompendiumCopyInput,
   type CompendiumCreateInput,
   type CompendiumGetResultDto,
@@ -122,14 +123,16 @@ export function listCards(
     // SQL применяет видимость, тип и поиск; совпадения классов фильтруются
     // после выборки, затем страница вырезается из отфильтрованного списка.
     const rows = listCompendiumItems(db, user, filter);
-    const matched = rows
-      .map(toCompendiumCardDto)
-      .filter((item) =>
-        compendiumCardMatchesClassFilters(item.data, input.class, input.subclass),
-      );
+    const matched = rows.filter((row) =>
+      compendiumCardMatchesClassFilters(
+        JSON.parse(row.data) as CompendiumCardData,
+        input.class,
+        input.subclass,
+      ),
+    );
     const start = (page - 1) * limit;
     return {
-      items: matched.slice(start, start + limit),
+      items: matched.slice(start, start + limit).map(toCompendiumCardDto),
       total: matched.length,
       page,
       limit,

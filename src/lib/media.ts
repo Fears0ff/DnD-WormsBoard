@@ -1,26 +1,8 @@
 import { trpc } from "@/providers/trpc";
-import type { MutationHook } from "./api";
-import type { MediaAssetDto, UploadImageInput } from "@contracts/media";
 import { IMAGE_MAX_BYTES } from "@contracts/media";
 
-/**
- * Медиа-фасад поверх tRPC. api.media и boards.setBackground пока не входят в
- * ApiFacade (src/lib/api.ts не редактируем), поэтому здесь — тот же приём,
- * что и в фасаде: типизированное приведение прокси. Как только роутер
- * зарегистрирован (media: mediaRouter, boards.setBackground), вызовы работают
- * без изменений.
- */
-const extraApi = trpc as unknown as {
-  media: {
-    uploadImage: MutationHook<UploadImageInput, MediaAssetDto>;
-  };
-  boards: {
-    setBackground: MutationHook<{ id: number; imageKey: string | null }, unknown>;
-  };
-};
-
-export const mediaApi = extraApi.media;
-export const boardBackgroundApi = extraApi.boards;
+export const mediaApi = trpc.media;
+export const boardBackgroundApi = trpc.boards;
 
 /**
  * URL раздачи по ключу. Ключи неизменяемы (immutable-кэш на сервере), поэтому

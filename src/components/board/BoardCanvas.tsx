@@ -115,44 +115,68 @@ function initials(label: string): string {
 }
 
 /* --------------------- кэш изображений по стабильному ключу ---------------------
- * Ключ медиа-ресурса неизменяем (сервер отдаёт immutable cache), поэтому
- * загруженный Bitmap/ Image живёт в модульном кэше вечно (с лимитом). Пока
- * изображение грузится или упало, canvas рисует прежнюю заглушку, а onload
- * помечает кадр грязным — перерисовка после загрузки. */
+ * Ключ медиа-ресурса неизменяем (сервер отдаёт immutable cache). LRU ограничен
+ * числом изображений и примерным объёмом декодированных RGBA-пикселей. Ошибка
+ * загрузки не закрепляется навсегда: при следующих кадрах возможен повтор. */
 
 interface CachedImage {
   status: "loading" | "ready" | "error";
   img: HTMLImageElement;
   listeners: Set<() => void>;
+  bytes: number;
+  errorAt: number;
 }
 
 const imageCache = new Map<string, CachedImage>();
 const IMAGE_CACHE_LIMIT = 128;
+const IMAGE_CACHE_LIMIT_BYTES = 256 * 1024 * 1024;
+const IMAGE_RETRY_MS = 30_000;
+let imageCacheBytes = 0;
+
+function trimImageCache(): void {
+  if (imageCache.size <= IMAGE_CACHE_LIMIT && imageCacheBytes <= IMAGE_CACHE_LIMIT_BYTES) return;
+  for (const [key, entry] of imageCache) {
+    if (entry.status === "loading") continue;
+    imageCache.delete(key);
+    imageCacheBytes -= entry.bytes;
+    if (imageCache.size <= IMAGE_CACHE_LIMIT && imageCacheBytes <= IMAGE_CACHE_LIMIT_BYTES) break;
+  }
+}
 
 function requestImage(key: string, onChange: () => void): CachedImage {
   let entry = imageCache.get(key);
+  if (entry?.status === "error" && Date.now() - entry.errorAt >= IMAGE_RETRY_MS) {
+    imageCache.delete(key);
+    entry = undefined;
+  }
   if (!entry) {
     const img = new Image();
-    const created: CachedImage = { status: "loading", img, listeners: new Set() };
+    const created: CachedImage = { status: "loading", img, listeners: new Set(), bytes: 0, errorAt: 0 };
     img.onload = () => {
       created.status = "ready";
+      created.bytes = img.naturalWidth * img.naturalHeight * 4;
+      imageCacheBytes += created.bytes;
+      imageCache.delete(key);
+      imageCache.set(key, created);
       created.listeners.forEach((fn) => fn());
       created.listeners.clear();
+      trimImageCache();
     };
     img.onerror = () => {
       created.status = "error";
+      created.errorAt = Date.now();
       created.listeners.forEach((fn) => fn());
       created.listeners.clear();
     };
     img.src = boardImageUrl(key);
     imageCache.set(key, created);
-    if (imageCache.size > IMAGE_CACHE_LIMIT) {
-      const oldest = imageCache.keys().next().value;
-      if (oldest !== undefined) imageCache.delete(oldest);
-    }
     entry = created;
+  } else {
+    imageCache.delete(key);
+    imageCache.set(key, entry);
   }
   if (entry.status === "loading") entry.listeners.add(onChange);
+  trimImageCache();
   return entry;
 }
 
@@ -483,6 +507,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
     return () => {
       ro.disconnect();
       drawRef.current = () => {};
+      for (const entry of imageCache.values()) entry.listeners.delete(markDirty);
       if (rafRef.current) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = 0;
@@ -503,11 +528,22 @@ export function BoardCanvas(props: BoardCanvasProps) {
     props.isMaster,
   ]);
 
-  // смена поля → сброс вида
+  // Смена поля или его геометрии требует нового fit.
   useEffect(() => {
     viewRef.current = null;
     markDirty();
-  }, [props.board.id]);
+  }, [props.board.id, props.board.gridWidth, props.board.gridHeight, props.board.cellSize]);
+
+  const cancelPointer = (pointerId: number) => {
+    const canvas = canvasRef.current;
+    if (dragRef.current?.pointerId === pointerId) dragRef.current = null;
+    if (panRef.current?.pointerId === pointerId) {
+      panRef.current = null;
+      panningRef.current = false;
+    }
+    if (canvas?.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
+    markDirty();
+  };
 
   // ---- клавиатура: Space = pan, Escape = отмена ----
   useEffect(() => {
@@ -519,8 +555,9 @@ export function BoardCanvas(props: BoardCanvasProps) {
         markDirty();
       } else if (e.code === "Escape") {
         if (dragRef.current) {
-          dragRef.current = null;
-          markDirty();
+          cancelPointer(dragRef.current.pointerId);
+        } else if (panRef.current) {
+          cancelPointer(panRef.current.pointerId);
         } else if (propsRef.current.selectedTokenId !== null) {
           propsRef.current.onSelectToken(null);
         }
@@ -531,6 +568,8 @@ export function BoardCanvas(props: BoardCanvasProps) {
     };
     const onBlur = () => {
       spaceRef.current = false;
+      if (dragRef.current) cancelPointer(dragRef.current.pointerId);
+      if (panRef.current) cancelPointer(panRef.current.pointerId);
     };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
@@ -568,7 +607,8 @@ export function BoardCanvas(props: BoardCanvasProps) {
   };
 
   const canDragToken = (t: TokenDto): boolean =>
-    propsRef.current.isMaster || t.ownerId === propsRef.current.meId;
+    !propsRef.current.pendingTokenIds?.has(t.id)
+    && (propsRef.current.isMaster || t.ownerId === propsRef.current.meId);
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -645,8 +685,8 @@ export function BoardCanvas(props: BoardCanvasProps) {
         world.x - ((size - 1) * p.board.cellSize) / 2,
         world.y - ((size - 1) * p.board.cellSize) / 2,
       );
-      const maxX = p.board.gridWidth - size;
-      const maxY = p.board.gridHeight - size;
+      const maxX = Math.floor(p.board.gridWidth - size);
+      const maxY = Math.floor(p.board.gridHeight - size);
       drag.cellX = Math.max(0, Math.min(maxX, cellPos.cellX));
       drag.cellY = Math.max(0, Math.min(maxY, cellPos.cellY));
       markDirty();
@@ -740,7 +780,8 @@ export function BoardCanvas(props: BoardCanvasProps) {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
+        onPointerCancel={(e) => cancelPointer(e.pointerId)}
+        onLostPointerCapture={(e) => cancelPointer(e.pointerId)}
         onDoubleClick={onDoubleClick}
         onContextMenu={(e) => e.preventDefault()}
       />

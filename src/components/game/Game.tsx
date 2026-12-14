@@ -94,7 +94,7 @@ export function Game() {
 
   /** Drag завершён: локальная позиция остаётся pending до settle мутации. */
   const handleTokenDrop = (token: TokenDto, cellX: number, cellY: number) => {
-    if (!board || (!isMaster && !board.isActive)) return;
+    if (!board || (!isMaster && !board.isActive) || pendingTokenIds.has(token.id)) return;
     setPendingMoves((state) => setPendingMove(state, token.id, cellX, cellY));
     const options = {
       onSuccess: () => invalidateGameState(),

@@ -51,7 +51,9 @@ import {
   updateWorldRow,
   worldReviewCounts,
 } from "../repositories/worlds";
-import { uploadImage } from "./mediaService";
+import { findUserById } from "../repositories/users";
+import { isMediaVisible } from "../repositories/media";
+import { deleteAssetIfUnreferenced, uploadImage } from "./mediaService";
 
 type ApproveInput = z.infer<typeof worldApproveInputSchema>;
 
@@ -73,6 +75,18 @@ function requireWorld(db: DbHandle, id: number): WorldRow {
   const world = findWorld(db, id);
   if (!world) notFound();
   return world;
+}
+
+function assertMediaKeysVisible(
+  db: DbHandle,
+  user: UserRow,
+  keys: (string | null | undefined)[],
+): void {
+  for (const key of new Set(keys)) {
+    if (key && !isMediaVisible(db, key, user.id, user.gameRole === "master")) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Изображение недоступно" });
+    }
+  }
 }
 
 function isVisible(row: WorldEntityRow, user: UserRow): boolean {
@@ -465,8 +479,9 @@ export function createWorldEntity(
 ): WorldEntityDto {
   requireWorld(db, input.worldId);
   validateRelations(db, user, input);
-  if (input.parentId && !hasPermission(db, user, input.worldId, input.parentId, "canAdd")) {
-    const parent = findWorldEntity(db, input.parentId);
+  assertMediaKeysVisible(db, user, [input.imageKey, ...input.mapKeys]);
+  if (!hasPermission(db, user, input.worldId, input.parentId ?? null, "canAdd")) {
+    const parent = input.parentId ? findWorldEntity(db, input.parentId) : undefined;
     if (!parent || (parent.reviewStatus === "published" && parent.authorId !== user.id)) {
       forbidden("Для добавления в эту ветку нужно разрешение мастера");
     }
@@ -505,6 +520,12 @@ export function updateWorldEntity(
 ): WorldEntityDto {
   return db.transaction((tx) => {
     const row = requireVisibleEntity(tx, input.id, user);
+    if (row.version !== input.expectedVersion) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: `Запись изменена другим пользователем; актуальная версия: ${row.version}`,
+      });
+    }
     const patch = patchFromInput(input);
     if (user.gameRole !== "master" && row.reviewStatus !== "published" && row.authorId !== user.id) forbidden();
     if (row.reviewStatus === "published" && !hasPermission(tx, user, row.worldId, row.id, "canEdit")) forbidden();
@@ -516,6 +537,7 @@ export function updateWorldEntity(
       factionId: next.factionId,
       characterIds: input.characterIds,
     });
+    assertMediaKeysVisible(tx, user, [input.imageKey, ...(input.mapKeys ?? [])]);
 
     let target = row;
     if (user.gameRole !== "master" && row.reviewStatus === "published") {
@@ -543,8 +565,10 @@ export function updateWorldEntity(
     const updated = updateWorldEntityRow(tx, target.id, {
       ...patch,
       ...(target.reviewStatus === "rejected" ? { reviewStatus: "draft", reviewComment: "" } : {}),
-    });
-    if (!updated) notFound();
+    }, target.version);
+    if (!updated) {
+      throw new TRPCError({ code: "CONFLICT", message: "Запись изменена одновременно с сохранением" });
+    }
     if (input.mapKeys !== undefined) replaceMapKeys(tx, updated.id, locationTypes.has(updated.type) ? input.mapKeys : []);
     if (input.characterIds !== undefined && updated.type === "event") replaceEventCharacters(tx, updated.id, input.characterIds);
     if (target.id !== row.id && input.mapKeys === undefined) replaceMapKeys(tx, target.id, listMapKeys(tx, row.id));
@@ -632,6 +656,9 @@ export function setWorldPermission(
 ): WorldPermissionDto {
   requireMaster(user);
   requireWorld(db, input.worldId);
+  if (!findUserById(db, input.userId)) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Пользователь не найден" });
+  }
   if (input.entityId) {
     const entity = findWorldEntity(db, input.entityId);
     if (!entity || entity.worldId !== input.worldId) notFound();
@@ -658,9 +685,36 @@ interface WikiData {
 }
 
 function parseAssignedJson(source: string, variable: string): unknown {
-  const match = source.match(new RegExp(`window\\.${variable}\\s*=\\s*([\\s\\S]*?);?\\s*(?:window\\.|$)`));
-  if (!match?.[1]) throw new TRPCError({ code: "BAD_REQUEST", message: `Не найден объект window.${variable}` });
-  try { return JSON.parse(match[1].replace(/;\s*$/, "")); }
+  const match = new RegExp(`window\\.${variable}\\s*=\\s*`).exec(source);
+  if (!match) throw new TRPCError({ code: "BAD_REQUEST", message: `Не найден объект window.${variable}` });
+  const start = match.index + match[0].length;
+  let depth = 0;
+  let quote = "";
+  let escaped = false;
+  let end = -1;
+  for (let index = start; index < source.length; index += 1) {
+    const char = source[index];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === quote) quote = "";
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (char === "{" || char === "[") depth += 1;
+    if (char === "}" || char === "]") {
+      depth -= 1;
+      if (depth === 0) {
+        end = index + 1;
+        break;
+      }
+    }
+  }
+  if (end < 0) throw new TRPCError({ code: "BAD_REQUEST", message: `Файл ${variable} содержит неверный JSON` });
+  try { return JSON.parse(source.slice(start, end)); }
   catch { throw new TRPCError({ code: "BAD_REQUEST", message: `Файл ${variable} содержит неверный JSON` }); }
 }
 
@@ -706,78 +760,85 @@ export async function importWorldWiki(
       if (Array.isArray(paths)) for (const path of paths) if (typeof path === "string") referenced.add(path);
     }
   }
-  for (const path of referenced) {
-    const dataBase64 = supplied.get(path);
-    if (dataBase64) uploaded.set(path, (await uploadImage(db, user, { dataBase64, purpose: "world" })).key);
-  }
-
-  return db.transaction((tx) => {
-    if (countWorldEntities(tx, input.worldId) > 0) {
-      throw new TRPCError({ code: "CONFLICT", message: "Импорт возможен только в пустой мир" });
+  try {
+    for (const path of referenced) {
+      const dataBase64 = supplied.get(path);
+      if (dataBase64) uploaded.set(path, (await uploadImage(db, user, { dataBase64, purpose: "world" })).key);
     }
-    const ids = new Map<string, number>();
-    const imported: Record<string, number> = {};
-    const groups: Array<[keyof WikiData, WorldEntityRow["type"]]> = [
-      ["territories", "territory"], ["regions", "region"], ["cities", "city"], ["places", "place"],
-      ["factions", "faction"], ["characters", "character"], ["events", "event"],
-    ];
-    for (const [key, type] of groups) {
-      imported[key] = 0;
-      for (const item of data[key]) {
-        const parentOldId = type === "region" ? item.territoryId : type === "city" ? item.regionId
-          : type === "place" || type === "character" || type === "event" ? item.placeId || item.cityId : undefined;
-        const parentId = parentOldId ? ids.get(parentOldId) : undefined;
-        if (parentOldId && parentId === undefined) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: `Не найдена родительская запись для «${item.name ?? item.title}»` });
-        }
-        if (["region", "place"].includes(type) && parentId === undefined) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: `Не указана родительская локация для «${item.name ?? item.title}»` });
-        }
-        const factionId = item.faction ? ids.get(item.faction) : undefined;
-        if (item.faction && factionId === undefined) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: `Не найдена фракция для «${item.name ?? item.title}»` });
-        }
-        const eventCharacterIds = type === "event" ? item.characterIds?.map((id) => ids.get(id)) : undefined;
-        if (eventCharacterIds?.some((id) => id === undefined)) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: `Не найден участник события «${item.name ?? item.title}»` });
-        }
-        const imagePath = paths[type]?.[item.id];
-        const mapKeys = (mapPaths[type]?.[item.id] ?? [])
-          .map((path) => uploaded.get(path))
-          .filter((key): key is string => Boolean(key))
-          .slice(0, 3);
-        const row = insertWorldEntity(tx, {
-          worldId: input.worldId,
-          type,
-          parentId: parentId ?? null,
-          factionId: factionId ?? null,
-          authorId: user.id,
-          name: item.name ?? item.title ?? "Без названия",
-          description: item.description ?? "",
-          race: item.race ?? "",
-          role: item.role ?? "",
-          statusText: item.status ?? "",
-          day: item.day ?? "",
-          month: item.month ?? "",
-          year: item.year ?? "",
-          era: item.era === "ДО" ? "before" : "after",
-          imageKey: imagePath ? uploaded.get(imagePath) ?? null : null,
-          reviewStatus: "published",
-          visibility: item.masterOnly ? "master" : "all",
-        });
-        ids.set(item.id, row.id);
-        imported[key] += 1;
-        if (mapKeys.length) replaceMapKeys(tx, row.id, mapKeys);
-        if (eventCharacterIds?.length) {
-          replaceEventCharacters(tx, row.id, eventCharacterIds as number[]);
+
+    return db.transaction((tx) => {
+      if (countWorldEntities(tx, input.worldId) > 0) {
+        throw new TRPCError({ code: "CONFLICT", message: "Импорт возможен только в пустой мир" });
+      }
+      const ids = new Map<string, number>();
+      const imported: Record<string, number> = {};
+      const groups: Array<[keyof WikiData, WorldEntityRow["type"]]> = [
+        ["territories", "territory"], ["regions", "region"], ["cities", "city"], ["places", "place"],
+        ["factions", "faction"], ["characters", "character"], ["events", "event"],
+      ];
+      for (const [key, type] of groups) {
+        imported[key] = 0;
+        for (const item of data[key]) {
+          const parentOldId = type === "region" ? item.territoryId : type === "city" ? item.regionId
+            : type === "place" || type === "character" || type === "event" ? item.placeId || item.cityId : undefined;
+          const parentId = parentOldId ? ids.get(parentOldId) : undefined;
+          if (parentOldId && parentId === undefined) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: `Не найдена родительская запись для «${item.name ?? item.title}»` });
+          }
+          if (["region", "city", "place"].includes(type) && parentId === undefined) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: `Не указана родительская локация для «${item.name ?? item.title}»` });
+          }
+          const factionId = item.faction ? ids.get(item.faction) : undefined;
+          if (item.faction && factionId === undefined) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: `Не найдена фракция для «${item.name ?? item.title}»` });
+          }
+          const eventCharacterIds = type === "event" ? item.characterIds?.map((id) => ids.get(id)) : undefined;
+          if (eventCharacterIds?.some((id) => id === undefined)) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: `Не найден участник события «${item.name ?? item.title}»` });
+          }
+          const imagePath = paths[type]?.[item.id];
+          const mapKeys = (mapPaths[type]?.[item.id] ?? [])
+            .map((path) => uploaded.get(path))
+            .filter((key): key is string => Boolean(key))
+            .slice(0, 3);
+          const row = insertWorldEntity(tx, {
+            worldId: input.worldId,
+            type,
+            parentId: parentId ?? null,
+            factionId: factionId ?? null,
+            authorId: user.id,
+            name: item.name ?? item.title ?? "Без названия",
+            description: item.description ?? "",
+            race: item.race ?? "",
+            role: item.role ?? "",
+            statusText: item.status ?? "",
+            day: item.day ?? "",
+            month: item.month ?? "",
+            year: item.year ?? "",
+            era: item.era === "ДО" ? "before" : "after",
+            imageKey: imagePath ? uploaded.get(imagePath) ?? null : null,
+            reviewStatus: "published",
+            visibility: item.masterOnly ? "master" : "all",
+          });
+          ids.set(item.id, row.id);
+          imported[key] += 1;
+          if (mapKeys.length) replaceMapKeys(tx, row.id, mapKeys);
+          if (eventCharacterIds?.length) {
+            replaceEventCharacters(tx, row.id, eventCharacterIds as number[]);
+          }
         }
       }
-    }
-    return {
-      worldId: input.worldId,
-      imported,
-      attachedImages: uploaded.size,
-      skippedImages: [...referenced].filter((path) => !uploaded.has(path)),
-    };
-  });
+      return {
+        worldId: input.worldId,
+        imported,
+        attachedImages: uploaded.size,
+        skippedImages: [...referenced].filter((path) => !uploaded.has(path)),
+      };
+    });
+  } catch (err) {
+    await Promise.allSettled(
+      [...new Set(uploaded.values())].map((key) => deleteAssetIfUnreferenced(db, key)),
+    );
+    throw err;
+  }
 }

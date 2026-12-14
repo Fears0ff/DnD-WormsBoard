@@ -11,7 +11,6 @@ import {
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
 
 // Preserve the original Electron userData directory (database, uploads,
@@ -50,10 +49,15 @@ function desktopSecret(directory: string): string {
 }
 
 function rotateLog(file: string): void {
-  if (!fs.existsSync(file) || fs.statSync(file).size < 2 * 1024 * 1024) return;
-  for (let index = 2; index >= 1; index -= 1) {
-    const source = index === 1 ? file : `${file}.${index - 1}`;
-    if (fs.existsSync(source)) fs.renameSync(source, `${file}.${index}`);
+  try {
+    if (!fs.existsSync(file) || fs.statSync(file).size < 2 * 1024 * 1024) return;
+    fs.rmSync(`${file}.2`, { force: true });
+    for (let index = 2; index >= 1; index -= 1) {
+      const source = index === 1 ? file : `${file}.${index - 1}`;
+      if (fs.existsSync(source)) fs.renameSync(source, `${file}.${index}`);
+    }
+  } catch {
+    // Logging must not prevent the desktop application from starting.
   }
 }
 
@@ -80,24 +84,6 @@ function trayImage(): NativeImage {
   return nativeImage.createFromBitmap(pixels, { width: size, height: size });
 }
 
-async function portIsFree(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const probe = net.createServer();
-    probe.unref();
-    probe.once("error", () => resolve(false));
-    probe.listen(port, "127.0.0.1", () => {
-      probe.close(() => resolve(true));
-    });
-  });
-}
-
-async function availablePort(): Promise<number> {
-  for (let port = 3000; port <= 3010; port += 1) {
-    if (await portIsFree(port)) return port;
-  }
-  throw new Error("Порты 3000–3010 заняты. Закройте лишние приложения и повторите запуск.");
-}
-
 async function waitUntilHealthy(port: number): Promise<void> {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
@@ -108,7 +94,10 @@ async function waitUntilHealthy(port: number): Promise<void> {
       const response = await fetch(`http://127.0.0.1:${port}/api/health`, {
         signal: AbortSignal.timeout(1_000),
       });
-      if (response.ok) return;
+      if (response.ok) {
+        const health = await response.json() as { app?: unknown };
+        if (health.app === "dnd-board-desktop") return;
+      }
     } catch {
       // The migration may still be running; keep waiting until the deadline.
     }
@@ -118,14 +107,12 @@ async function waitUntilHealthy(port: number): Promise<void> {
 }
 
 async function startServer(): Promise<number> {
-  const port = await availablePort();
-  serverUrl = `http://127.0.0.1:${port}/`;
   const data = dataDirectory();
   const entry = path.join(app.getAppPath(), "dist", "boot.js");
   const media = path.join(data, "uploads");
   const secret = desktopSecret(data);
   fs.mkdirSync(media, { recursive: true });
-  server = spawn(process.execPath, [entry], {
+  const child = spawn(process.execPath, [entry], {
     env: {
       ...process.env,
       ELECTRON_RUN_AS_NODE: "1",
@@ -133,7 +120,8 @@ async function startServer(): Promise<number> {
       APP_ID: "dnd-board-desktop",
       APP_SECRET: secret,
       DATABASE_URL: `file:${path.join(data, "dnd-board.db")}`,
-      PORT: String(port),
+      HOST: "127.0.0.1",
+      PORT: "0",
       SQLITE_PATH: path.join(data, "dnd-board.db"),
       DND_BACKUP_DIR: path.join(data, "backups"),
       DND_MEDIA_DIR: media,
@@ -143,11 +131,46 @@ async function startServer(): Promise<number> {
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });
-  server.stdout?.on("data", (chunk: Buffer) => writeLog(`server ${chunk.toString().trimEnd()}`));
-  server.stderr?.on("data", (chunk: Buffer) => writeLog(`server error ${chunk.toString().trimEnd()}`));
-  server.on("exit", (code, signal) => writeLog(`server exit code=${code} signal=${signal}`));
-  server.on("error", (error) => writeLog(`server spawn error ${error.stack ?? error.message}`));
-  return port;
+  server = child;
+  return new Promise((resolve, reject) => {
+    let output = "";
+    let settled = false;
+    const timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error("Локальный сервер не назначил порт за 30 секунд."));
+    }, 30_000);
+    child.stdout?.on("data", (chunk: Buffer) => {
+      const text = chunk.toString();
+      writeLog(`server ${text.trimEnd()}`);
+      if (settled) return;
+      output = (output + text).slice(-8192);
+      const match = /Server running on http:\/\/127\.0\.0\.1:(\d+)\//.exec(output);
+      if (!match) return;
+      const port = Number(match[1]);
+      settled = true;
+      clearTimeout(timeout);
+      serverUrl = `http://127.0.0.1:${port}/`;
+      resolve(port);
+    });
+    child.stderr?.on("data", (chunk: Buffer) => writeLog(`server error ${chunk.toString().trimEnd()}`));
+    child.on("exit", (code, signal) => {
+      writeLog(`server exit code=${code} signal=${signal}`);
+      if (!settled) {
+        settled = true;
+        clearTimeout(timeout);
+        reject(new Error(`Локальный сервер завершился с кодом ${code ?? signal}.`));
+      }
+    });
+    child.on("error", (error) => {
+      writeLog(`server spawn error ${error.stack ?? error.message}`);
+      if (!settled) {
+        settled = true;
+        clearTimeout(timeout);
+        reject(error);
+      }
+    });
+  });
 }
 
 function openExternal(url: string): void {
@@ -198,7 +221,13 @@ function createWindow(): void {
     return { action: "deny" };
   });
   mainWindow.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith("http://127.0.0.1:") && !url.startsWith("data:")) {
+    let local = false;
+    try {
+      local = serverUrl !== "" && new URL(url).origin === new URL(serverUrl).origin;
+    } catch {
+      // Invalid URLs are blocked below.
+    }
+    if (!local && !url.startsWith("data:")) {
       event.preventDefault();
       openExternal(url);
     }
@@ -226,7 +255,7 @@ function createTray(): void {
 }
 
 async function stopServer(): Promise<void> {
-  if (!server || server.exitCode !== null) return;
+  if (!server || server.exitCode !== null || server.signalCode !== null) return;
   const child = server;
   await new Promise<void>((resolve) => {
     const timeout = setTimeout(() => {
@@ -258,6 +287,10 @@ if (!hasLock) {
     logFile = path.join(logs, "desktop.log");
     rotateLog(logFile);
     logStream = fs.createWriteStream(logFile, { flags: "a" });
+    logStream.on("error", (error) => {
+      console.error(`desktop log error: ${error.message}`);
+      logStream = null;
+    });
     writeLog("desktop starting");
     createWindow();
     createTray();

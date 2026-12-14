@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, count, eq } from "drizzle-orm";
 import type { DbHandle } from "../../db/connection";
 import { users, type UserRow } from "../../db/schema";
 import type { GameRole } from "../../contracts/constants";
@@ -41,15 +41,15 @@ export function listUsers(db: Db): UserRow[] {
 }
 
 export function countUsers(db: Db): number {
-  return db.select({ id: users.id }).from(users).all().length;
+  return db.select({ value: count() }).from(users).get()?.value ?? 0;
 }
 
 export function countMasters(db: Db): number {
   return db
-    .select({ id: users.id })
+    .select({ value: count() })
     .from(users)
     .where(eq(users.gameRole, "master"))
-    .all().length;
+    .get()?.value ?? 0;
 }
 
 export function insertUser(

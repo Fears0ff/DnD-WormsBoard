@@ -15,23 +15,52 @@ export function listNoteShares(db: Db, noteId: number) {
     .all();
 }
 
-export function toNoteSummaryDto(db: Db, row: NoteRow, currentUserId: number): NoteSummaryDto {
-  const owner = db
-    .select({ login: users.loginNormalized, displayName: users.displayName })
+export function toNoteSummaryDtos(db: Db, rows: NoteRow[], currentUserId: number): NoteSummaryDto[] {
+  if (rows.length === 0) return [];
+  const ownerIds = [...new Set(rows.map((row) => row.userId))];
+  const noteIds = rows.map((row) => row.id);
+  const owners = db
+    .select({ id: users.id, login: users.loginNormalized, displayName: users.displayName })
     .from(users)
-    .where(eq(users.id, row.userId))
-    .get();
-  return {
-    id: row.id,
-    title: row.title,
-    version: row.version,
-    createdAt: new Date(row.createdAt).toISOString(),
-    updatedAt: new Date(row.updatedAt).toISOString(),
-    ownerId: row.userId,
-    ownerName: owner?.displayName || owner?.login || `Пользователь #${row.userId}`,
-    isOwner: row.userId === currentUserId,
-    sharedWith: listNoteShares(db, row.id),
-  };
+    .where(inArray(users.id, ownerIds))
+    .all();
+  const ownersById = new Map(owners.map((owner) => [owner.id, owner]));
+  const shares = db
+    .select({
+      noteId: noteShares.noteId,
+      id: users.id,
+      login: users.loginNormalized,
+      displayName: users.displayName,
+    })
+    .from(noteShares)
+    .innerJoin(users, eq(users.id, noteShares.userId))
+    .where(inArray(noteShares.noteId, noteIds))
+    .orderBy(asc(noteShares.noteId), asc(users.id))
+    .all();
+  const sharesByNote = new Map<number, { id: number; login: string; displayName: string }[]>();
+  for (const share of shares) {
+    const list = sharesByNote.get(share.noteId) ?? [];
+    list.push({ id: share.id, login: share.login, displayName: share.displayName });
+    sharesByNote.set(share.noteId, list);
+  }
+  return rows.map((row) => {
+    const owner = ownersById.get(row.userId);
+    return {
+      id: row.id,
+      title: row.title,
+      version: row.version,
+      createdAt: new Date(row.createdAt).toISOString(),
+      updatedAt: new Date(row.updatedAt).toISOString(),
+      ownerId: row.userId,
+      ownerName: owner?.displayName || owner?.login || `Пользователь #${row.userId}`,
+      isOwner: row.userId === currentUserId,
+      sharedWith: sharesByNote.get(row.id) ?? [],
+    };
+  });
+}
+
+export function toNoteSummaryDto(db: Db, row: NoteRow, currentUserId: number): NoteSummaryDto {
+  return toNoteSummaryDtos(db, [row], currentUserId)[0];
 }
 
 export function toNoteDto(db: Db, row: NoteRow, currentUserId: number): NoteDto {

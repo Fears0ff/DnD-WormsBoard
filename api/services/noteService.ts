@@ -16,7 +16,7 @@ import {
   listNotesByUser,
   replaceNoteShares,
   toNoteDto,
-  toNoteSummaryDto,
+  toNoteSummaryDtos,
   updateNoteRow,
 } from "../repositories/notes";
 import { findUserById, listUsers, toUserDto } from "../repositories/users";
@@ -38,7 +38,7 @@ function requireReadableNote(db: DbHandle, user: UserRow, id: number): NoteRow {
 }
 
 export function listNotes(db: DbHandle, user: UserRow): NoteSummaryDto[] {
-  return listNotesByUser(db, user.id).map((row) => toNoteSummaryDto(db, row, user.id));
+  return toNoteSummaryDtos(db, listNotesByUser(db, user.id), user.id);
 }
 
 export function listNoteShareCandidates(db: DbHandle, user: UserRow) {
