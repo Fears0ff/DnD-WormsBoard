@@ -188,7 +188,7 @@ describe("campaigns", () => {
       "BAD_REQUEST",
     );
     expect((await dm.game.state({ campaignId: first.campaign.id })).tokens[0]).toMatchObject({
-      id: token.id, cellX: 10, cellY: 5,
+      id: token.id, cellX: 9, cellY: 4,
     });
   });
 });
@@ -362,8 +362,9 @@ describe("tokens", () => {
       hp: 7,
       maxHp: 7,
     });
-    expect(token.cellX).toBe(10); // gridWidth 20 / 2
-    expect(token.cellY).toBe(5); // gridHeight 10 / 2
+    // Центрируется footprint токена: floor((grid − size) / 2).
+    expect(token.cellX).toBe(9); // (20 − 1) / 2
+    expect(token.cellY).toBe(4); // (10 − 1) / 2
     expect(token.ownerId).toBeNull();
   });
 

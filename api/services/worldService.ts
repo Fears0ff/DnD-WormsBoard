@@ -480,8 +480,8 @@ export function createWorldEntity(
   requireWorld(db, input.worldId);
   validateRelations(db, user, input);
   assertMediaKeysVisible(db, user, [input.imageKey, ...input.mapKeys]);
-  if (!hasPermission(db, user, input.worldId, input.parentId ?? null, "canAdd")) {
-    const parent = input.parentId ? findWorldEntity(db, input.parentId) : undefined;
+  if (input.parentId && !hasPermission(db, user, input.worldId, input.parentId, "canAdd")) {
+    const parent = findWorldEntity(db, input.parentId);
     if (!parent || (parent.reviewStatus === "published" && parent.authorId !== user.id)) {
       forbidden("Для добавления в эту ветку нужно разрешение мастера");
     }
@@ -785,7 +785,7 @@ export async function importWorldWiki(
           if (parentOldId && parentId === undefined) {
             throw new TRPCError({ code: "BAD_REQUEST", message: `Не найдена родительская запись для «${item.name ?? item.title}»` });
           }
-          if (["region", "city", "place"].includes(type) && parentId === undefined) {
+          if (["region", "place"].includes(type) && parentId === undefined) {
             throw new TRPCError({ code: "BAD_REQUEST", message: `Не указана родительская локация для «${item.name ?? item.title}»` });
           }
           const factionId = item.faction ? ids.get(item.faction) : undefined;

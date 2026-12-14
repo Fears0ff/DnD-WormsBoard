@@ -162,10 +162,12 @@ describe("auth", () => {
     expect(ok.ctx.user).toBeNull();
   });
 
-  it("throttles repeated failed logins per login", async () => {
-    // Registration itself consumes one attempt for this login.
+  it("throttles repeated failed logins per client IP", async () => {
+    // Троттлинг привязан к IP (per-login снят осознанно: он давал DoS-блокировку
+    // жертвы чужими попытками). Лимит IP-бакета — LOGIN_ATTEMPT_LIMIT * 6;
+    // регистрация с того же IP уже израсходовала одну попытку.
     await registerUser("victim", "right-password");
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < 59; i += 1) {
       const attempt = await newContext();
       await expectTrpcError(
         attempt.caller.auth.login({ login: "victim", password: "nope-nope" }),

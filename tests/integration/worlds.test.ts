@@ -188,7 +188,7 @@ describe("world entity paging", () => {
     }
     // Поиск после переименования тоже актуален (search_lower на UPDATE).
     const territory = (await caller.worlds.listEntities({ worldId: world.id, search: "проклятый" })).items[0]!;
-    await caller.worlds.updateEntity({ id: territory.id, name: "Светлая Роща" });
+    await caller.worlds.updateEntity({ id: territory.id, expectedVersion: territory.version, name: "Светлая Роща" });
     expect((await caller.worlds.listEntities({ worldId: world.id, search: "РОЩА" })).items.map((entity) => entity.id))
       .toEqual([territory.id]);
     expect((await caller.worlds.listEntities({ worldId: world.id, search: "проклятый" })).items).toEqual([]);
@@ -305,7 +305,7 @@ describe("world visibility and permissions", () => {
 
     // Без прав редактирование общей записи запрещено.
     await expectTrpcError(
-      outsider.caller.worlds.updateEntity({ id: region.id, name: "Переименовано" }),
+      outsider.caller.worlds.updateEntity({ id: region.id, expectedVersion: region.version, name: "Переименовано" }),
       "FORBIDDEN",
     );
 
@@ -313,7 +313,7 @@ describe("world visibility and permissions", () => {
     await master.worlds.setPermission({
       worldId: world.id, entityId: territory.id, userId: editor.id, canAdd: true, canEdit: true,
     });
-    const updated = await editor.caller.worlds.updateEntity({ id: region.id, name: "Новый край" });
+    const updated = await editor.caller.worlds.updateEntity({ id: region.id, expectedVersion: region.version, name: "Новый край" });
     expect(updated.reviewStatus).toBe("draft");
     expect(updated.draftOfId).toBe(region.id);
     expect(updated.canEdit).toBe(true);
