@@ -13,13 +13,10 @@ import {
 
 function secretKey(): Uint8Array {
   const secret = process.env.APP_SECRET;
-  if (process.env.NODE_ENV === "production") {
-    if (!secret || secret.length < 32 || secret === "replace-with-a-long-random-secret") {
-      throw new Error("APP_SECRET must be a non-default random value of at least 32 characters");
-    }
-    return new TextEncoder().encode(secret);
-  }
   if (secret) return new TextEncoder().encode(secret);
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("APP_SECRET is required in production");
+  }
   // Development/test fallback only; never usable in production.
   return new TextEncoder().encode("dnd-board-dev-secret");
 }
@@ -71,11 +68,7 @@ export function readCookie(
     const eq = part.indexOf("=");
     if (eq === -1) continue;
     if (part.slice(0, eq).trim() === name) {
-      try {
-        return decodeURIComponent(part.slice(eq + 1).trim());
-      } catch {
-        return null;
-      }
+      return decodeURIComponent(part.slice(eq + 1).trim());
     }
   }
   return null;
@@ -96,7 +89,7 @@ export function clearSessionCookieHeader(secure: boolean): string {
 /** True when the current request arrived over HTTPS (direct or via proxy). */
 export function isSecureRequest(req: Request): boolean {
   if (req.url.startsWith("https://")) return true;
-  return process.env.TRUST_PROXY === "1" && req.headers.get("x-forwarded-proto") === "https";
+  return req.headers.get("x-forwarded-proto") === "https";
 }
 
 export { SESSION_COOKIE };

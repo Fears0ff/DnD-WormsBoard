@@ -23,11 +23,7 @@ export function hitRateLimit(
   const now = Date.now();
   let entry = windows.get(key);
   if (!entry) {
-    if (windows.size >= MAX_TRACKED_KEYS) {
-      // Drop the oldest entry instead of resetting every user's limiter.
-      const oldest = windows.keys().next().value;
-      if (oldest !== undefined) windows.delete(oldest);
-    }
+    if (windows.size >= MAX_TRACKED_KEYS) windows.clear();
     entry = { timestamps: [] };
     windows.set(key, entry);
   }
