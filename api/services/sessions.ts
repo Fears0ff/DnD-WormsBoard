@@ -1,4 +1,7 @@
 import { SignJWT, jwtVerify } from "jose";
+import fs from "node:fs";
+import path from "node:path";
+import { randomBytes } from "node:crypto";
 import {
   SESSION_COOKIE,
   SESSION_RENEW_BELOW_SECONDS,
@@ -11,14 +14,41 @@ import {
  * reloads the user and the current gameRole from the database.
  */
 
-function secretKey(): Uint8Array {
-  const secret = process.env.APP_SECRET;
-  if (process.env.NODE_ENV === "production") {
-    if (!secret || secret.length < 32 || secret === "replace-with-a-long-random-secret") {
-      throw new Error("APP_SECRET must be a non-default random value of at least 32 characters");
-    }
-    return new TextEncoder().encode(secret);
+const PLACEHOLDER_SECRET = "replace-with-a-long-random-secret";
+
+/**
+ * Production-секрет: явный APP_SECRET из окружения в приоритете; иначе —
+ * сгенерированный случайный, персистентно хранящийся рядом с базой (тот же
+ * подход, что desktopSecret в desktop/main.ts). Секрет переживает
+ * перезапуски, поэтому сессии не слетают, а ручная настройка не нужна.
+ */
+function productionSecret(): string {
+  const fromEnv = process.env.APP_SECRET;
+  if (fromEnv && fromEnv.length >= 32 && fromEnv !== PLACEHOLDER_SECRET) {
+    return fromEnv;
   }
+  const sqlitePath = process.env.SQLITE_PATH ?? "./data/app.db";
+  const file = path.join(path.dirname(sqlitePath), "app-secret.txt");
+  try {
+    const existing = fs.readFileSync(file, "utf8").trim();
+    if (existing.length >= 32) return existing;
+  } catch {
+    // Первый запуск или недоступный файл — создаём ниже.
+  }
+  const generated = randomBytes(48).toString("hex");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${generated}\n`, { mode: 0o600 });
+  console.warn(
+    `[sessions] APP_SECRET не задан: сгенерирован случайный секрет и сохранён в ${file}`,
+  );
+  return generated;
+}
+
+function secretKey(): Uint8Array {
+  if (process.env.NODE_ENV === "production") {
+    return new TextEncoder().encode(productionSecret());
+  }
+  const secret = process.env.APP_SECRET;
   if (secret) return new TextEncoder().encode(secret);
   // Development/test fallback only; never usable in production.
   return new TextEncoder().encode("dnd-board-dev-secret");
