@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { BookOpen, ChevronRight, Globe2, Loader2, Map, Plus, Settings, Shield, Upload, Users } from "lucide-react";
 import { trpc } from "@/providers/trpc";
@@ -99,7 +99,23 @@ function WorldBrowser({ world, me }: { world: WorldDto; me: UserDto }) {
     <div className="wiki-layout">
       <main className="wiki-main">
         {selectedId !== null ? <button className="wiki-back" onClick={() => setSelectedId(null)}>← Назад</button> : null}
-        <div className="wiki-breadcrumb"><span>{world.name}</span><ChevronRight /><span>{selected?.name ?? (page === "home" ? "Территории" : page === "characters" ? "Персонажи" : page === "factions" ? "Фракции" : "Ревью")}</span></div>
+        <div className="wiki-breadcrumb">
+          <button type="button" onClick={() => setSelectedId(null)}>{world.name}</button>
+          <ChevronRight />
+          {selected && details ? (
+            <>
+              {details.ancestors.map((ancestor) => (
+                <Fragment key={ancestor.id}>
+                  <button type="button" onClick={() => setSelectedId(ancestor.id)}>{ancestor.name}</button>
+                  <ChevronRight />
+                </Fragment>
+              ))}
+              <span>{selected.name}</span>
+            </>
+          ) : (
+            <span>{page === "home" ? "Территории" : page === "characters" ? "Персонажи" : page === "factions" ? "Фракции" : "Ревью"}</span>
+          )}
+        </div>
         {selectedId !== null ? (
           detailsQuery.isLoading ? <div className="wiki-loading"><Loader2 className="animate-spin" /> Загрузка записи…</div>
             : detailsQuery.isError || !details ? <div className="wiki-loading"><p>{trpcErrorMessage(detailsQuery.error, "Запись недоступна")}</p><Button className="mt-4" onClick={() => void detailsQuery.refetch()}>Повторить</Button></div>

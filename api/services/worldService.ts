@@ -421,10 +421,22 @@ export function getWorldEntityDetails(
       ? { id: target.id, name: target.name, type: target.type }
       : null;
   };
+  // Цепочка предков для хлебных крошек: от корня вниз до ближайшего
+  // родителя. Невидимый предок обрывает цепочку (как и в reference()).
+  const ancestors: WorldEntityReferenceDto[] = [];
+  const seen = new Set<number>([row.id]);
+  let cursor = reference(row.parentId);
+  while (cursor && !seen.has(cursor.id)) {
+    ancestors.unshift(cursor);
+    seen.add(cursor.id);
+    const parentRow = findWorldEntity(db, cursor.id);
+    cursor = reference(parentRow?.parentId ?? null);
+  }
   return {
     entity: assembler.toDto(row),
     parent: reference(row.parentId),
     faction: reference(row.factionId),
+    ancestors,
     related: relatedRows.map((item) => assembler.toDto(item)),
   };
 }

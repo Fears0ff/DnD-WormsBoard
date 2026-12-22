@@ -2,8 +2,9 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { BookOpen, EyeOff, Map as MapIcon, Minus, Pencil, Plus, X } from "lucide-react";
 import { toast } from "sonner";
-import { api, invalidateGameState, trpcErrorCode, trpcErrorMessage } from "@/lib/api";
-import { TOKEN_KIND_LABELS, type TokenDto } from "@/lib/game-contract";
+import { api, gameStateKey, invalidateGameState, trpcErrorCode, trpcErrorMessage } from "@/lib/api";
+import { queryClient } from "@/providers/trpc";
+import { TOKEN_KIND_LABELS, type GameStateDto, type TokenDto } from "@/lib/game-contract";
 import {
   applyPendingMoves,
   clearPendingMove,
@@ -97,7 +98,21 @@ export function Game() {
     if (!board || (!isMaster && !board.isActive) || pendingTokenIds.has(token.id)) return;
     setPendingMoves((state) => setPendingMove(state, token.id, cellX, cellY));
     const options = {
-      onSuccess: () => invalidateGameState(),
+      // Ответ мутации уже содержит итоговый токен: вместо полного refetch
+      // точечно обновляем снапшот в кэше — токен встаёт на клетку мгновенно,
+      // без отката к старой позиции на время повторного запроса.
+      onSuccess: (result: { token: TokenDto; revision: number }) => {
+        queryClient.setQueriesData(
+          { queryKey: [...gameStateKey] },
+          (old: GameStateDto | undefined) => old
+            ? {
+                ...old,
+                revision: result.revision,
+                tokens: old.tokens.map((item) => (item.id === result.token.id ? result.token : item)),
+              }
+            : old,
+        );
+      },
       onError: (error: unknown) => {
         toast.error(trpcErrorMessage(error, "Не удалось переместить токен"));
         invalidateGameState();

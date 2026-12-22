@@ -211,6 +211,8 @@ export interface WorldEntityDetailsDto {
   entity: WorldEntityDto;
   parent: WorldEntityReferenceDto | null;
   faction: WorldEntityReferenceDto | null;
+  /** Цепочка видимых предков от корня до ближайшего родителя (хлебные крошки). */
+  ancestors: WorldEntityReferenceDto[];
   related: WorldEntityDto[];
 }
 

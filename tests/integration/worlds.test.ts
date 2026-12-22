@@ -241,6 +241,11 @@ describe("world visibility and permissions", () => {
     expect(dto(childOfSecret.id).parentId).toBeNull();
     expect(dto(event.id).characterIds).toEqual([publicHero.id]);
 
+    // Невидимый предок обрывает цепочку хлебных крошек.
+    const childDetails = await player.caller.worlds.getEntity({ id: childOfSecret.id });
+    expect(childDetails.parent).toBeNull();
+    expect(childDetails.ancestors).toEqual([]);
+
     // Мастер видит связи полностью.
     const masterList = await master.worlds.listEntities({ worldId: world.id });
     const masterDto = (id: number) => masterList.items.find((entity) => entity.id === id)!;
@@ -266,6 +271,8 @@ describe("world visibility and permissions", () => {
 
     const heroDetails = await player.caller.worlds.getEntity({ id: hero.id });
     expect(heroDetails.parent?.name).toBe("Город");
+    // Хлебные крошки: цепочка предков от корня до ближайшего родителя.
+    expect(heroDetails.ancestors.map((entity) => entity.name)).toEqual(["Земля", "Край", "Город"]);
     expect(heroDetails.related.map((entity) => entity.id)).toEqual([event.id]);
 
     const eventDetails = await player.caller.worlds.getEntity({ id: event.id });

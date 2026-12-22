@@ -88,6 +88,8 @@
 .wiki-breadcrumb { display: flex; align-items: center; gap: 5px; margin-bottom: 18px; color: #b0c4e8; font-size: .9rem; }
 .wiki-breadcrumb svg { width: 14px; color: #4b6fa0; }
 .wiki-breadcrumb span:last-child { color: #d4e2ff; }
+.wiki-breadcrumb button { color: #7fc9ff; font-size: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.wiki-breadcrumb button:hover { color: #d4e2ff; }
 .wiki-back { margin-bottom: 8px; color: #7fc9ff; font-weight: 600; text-decoration: underline; }
 .wiki-search { max-width: 680px; height: 42px; border-radius: 24px; background: #16213e; border-color: #2a3a5c; color: #eee; }
 .wiki-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 20px; margin-top: 20px; }
