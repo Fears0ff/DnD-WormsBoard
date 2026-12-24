@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { appRouter } from "../../api/router";
+import { unzip } from "../../api/services/zipReader";
 import {
   expectTrpcError,
   newContext,
@@ -149,6 +150,62 @@ describe("bundled world wiki", () => {
     expect(result.attachedImages).toBe(1);
     const { items } = await listAll(caller, world.id);
     expect(items[0].imageKey).not.toBeNull();
+  });
+
+  it("exports the world as a re-importable ZIP archive", async () => {
+    const { caller } = await masterCaller();
+    const world = await createWorld(caller, "Прайм");
+    const pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    const dataJs = `window.WIKI_DATA = ${JSON.stringify({
+      territories: [{ id: "t1", name: "Азель" }],
+      regions: [{ id: "r1", name: "Долина", territoryId: "t1" }],
+      cities: [], places: [], characters: [], factions: [], events: [],
+    })};`;
+    const imagePathsJs = `window.IMAGE_PATHS = { "territory": { "t1": "images/pic.png" } };`;
+    const sourceArchive = buildStoreZip({
+      "data.js": Buffer.from(dataJs, "utf8"),
+      "imagePaths.js": Buffer.from(imagePathsJs, "utf8"),
+      "images/pic.png": Buffer.from(pngBase64, "base64"),
+    });
+    await caller.worlds.importWiki({
+      worldId: world.id, images: [], archiveBase64: sourceArchive.toString("base64"),
+    });
+    // Ручная запись без внешнего id — при экспорте получит сгенерированный.
+    await caller.worlds.createEntity({ worldId: world.id, type: "faction", name: "Клан" });
+
+    const result = await caller.worlds.exportWiki({ worldId: world.id });
+    expect(result.entities).toBe(3);
+    expect(result.images).toBe(1);
+    expect(result.skippedImages).toBe(0);
+    expect(result.fileName).toBe("wiki-Прайм.zip");
+
+    const entries = unzip(Buffer.from(result.archiveBase64, "base64"));
+    const names = entries.map((entry) => entry.name);
+    expect(names).toContain("data.js");
+    expect(names).toContain("imagePaths.js");
+    expect(names.some((name) => name.startsWith("images/") && name.endsWith(".png"))).toBe(true);
+    const exportedData = entries.find((entry) => entry.name === "data.js")?.data.toString("utf8") ?? "";
+    expect(exportedData).toContain("Клан");
+
+    // Внешний id дозаполнен ручной записи.
+    const { items } = await listAll(caller, world.id);
+    expect(items.find((entity) => entity.name === "Клан")?.externalId).toMatch(/^w\d+-e\d+$/);
+
+    // Круговой импорт архива в новый мир: всё импортируется заново.
+    const copy = await createWorld(caller, "Копия");
+    const roundTrip = await caller.worlds.importWiki({
+      worldId: copy.id, images: [], archiveBase64: result.archiveBase64,
+    });
+    expect(Object.values(roundTrip.imported).reduce((sum, count) => sum + count, 0)).toBe(3);
+    expect(roundTrip.attachedImages).toBe(1);
+
+    // Реимпорт в исходный мир: записи обновляются по внешним id, дубликатов нет.
+    const again = await caller.worlds.importWiki({
+      worldId: world.id, images: [], archiveBase64: result.archiveBase64,
+    });
+    expect(Object.values(again.updated).reduce((sum, count) => sum + count, 0)).toBe(3);
+    expect(Object.values(again.imported).reduce((sum, count) => sum + count, 0)).toBe(0);
+    expect((await listAll(caller, world.id)).total).toBe(3);
   });
 });
 

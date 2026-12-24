@@ -142,6 +142,20 @@ export const worldWikiImportInputSchema = z.object({
 });
 export type WorldWikiImportInput = z.infer<typeof worldWikiImportInputSchema>;
 
+export const worldWikiExportInputSchema = z.object({ worldId: idSchema });
+export type WorldWikiExportInput = z.infer<typeof worldWikiExportInputSchema>;
+
+export interface WorldWikiExportResultDto {
+  worldId: number;
+  /** Предложенное имя файла для скачивания. */
+  fileName: string;
+  archiveBase64: string;
+  entities: number;
+  images: number;
+  /** Ассеты, чьи байты не удалось прочитать из хранилища. */
+  skippedImages: number;
+}
+
 export interface WorldDto {
   id: number;
   name: string;

@@ -15,6 +15,8 @@ import type {
   WorldMetaDto,
   WorldOptionsInput,
   WorldPermissionDto,
+  WorldWikiExportInput,
+  WorldWikiExportResultDto,
   WorldWikiImportInput,
   WorldWikiImportResultDto,
 } from "../../contracts/worlds";
@@ -51,9 +53,11 @@ import {
   worldReviewCounts,
 } from "../repositories/worlds";
 import { findUserById } from "../repositories/users";
-import { isMediaVisible } from "../repositories/media";
+import { findMediaAsset, isMediaVisible } from "../repositories/media";
+import { getStorageForBackend } from "../storage";
 import { deleteAssetIfUnreferenced, uploadImage } from "./mediaService";
 import { unzip, type ZipEntry } from "./zipReader";
+import { zip } from "./zipWriter";
 
 type ApproveInput = z.infer<typeof worldApproveInputSchema>;
 
@@ -937,4 +941,131 @@ export async function importWorldWiki(
     );
     throw err;
   }
+}
+
+/**
+ * Экспорт мира в ZIP-архив формата Wiki (data.js + imagePaths.js + images/*) —
+ * обратная операция к importWorldWiki: архив можно править и импортировать обратно.
+ */
+export async function exportWorldWiki(
+  db: AppDatabase,
+  user: UserRow,
+  input: WorldWikiExportInput,
+): Promise<WorldWikiExportResultDto> {
+  requireMaster(user);
+  const world = requireWorld(db, input.worldId);
+  // Записям без внешнего id выдаём стабильный, чтобы реимпорт архива после
+  // переименований сопоставлялся по id, а не плодил дубликаты.
+  db.transaction((tx) => {
+    const missing = tx.select().from(worldEntitiesTable)
+      .where(eq(worldEntitiesTable.worldId, input.worldId)).all()
+      .filter((row) => row.draftOfId === null && !row.externalId);
+    for (const row of missing) {
+      updateWorldEntityRow(tx, row.id, { externalId: `w${input.worldId}-e${row.id}` });
+    }
+  });
+  const rows = db.select().from(worldEntitiesTable)
+    .where(eq(worldEntitiesTable.worldId, input.worldId)).all()
+    .filter((row) => row.draftOfId === null);
+  const rowById = new Map(rows.map((row) => [row.id, row]));
+  const externalIdOf = (row: WorldEntityRow): string => row.externalId ?? `w${input.worldId}-e${row.id}`;
+
+  const groupKey: Record<WorldEntityRow["type"], keyof WikiData> = {
+    territory: "territories", region: "regions", city: "cities", place: "places",
+    faction: "factions", character: "characters", event: "events",
+  };
+  const data: WikiData = {
+    territories: [], regions: [], cities: [], places: [], factions: [], characters: [], events: [],
+  };
+  const imagePaths: Record<string, Record<string, string>> = {};
+  const imageMapPaths: Record<string, Record<string, string[]>> = {};
+  const eventCharacterIds = listEventCharacterIdsFor(
+    db, rows.filter((row) => row.type === "event").map((row) => row.id),
+  );
+  const mapKeysByEntity = listMapKeysFor(db, rows.map((row) => row.id));
+  const imageKeys = new Set<string>();
+
+  for (const row of rows) {
+    const externalId = externalIdOf(row);
+    const record: WikiRecord = {
+      id: externalId,
+      name: row.name,
+      description: row.description || undefined,
+      masterOnly: row.visibility === "master" || undefined,
+    };
+    const parent = row.parentId === null ? undefined : rowById.get(row.parentId);
+    if (row.type === "region") record.territoryId = parent ? externalIdOf(parent) : undefined;
+    if (row.type === "city") record.regionId = parent ? externalIdOf(parent) : undefined;
+    if (row.type === "place" || row.type === "character" || row.type === "event") {
+      if (parent?.type === "place") record.placeId = externalIdOf(parent);
+      else if (parent) record.cityId = externalIdOf(parent);
+      else record.placeId = null;
+    }
+    if (row.type === "character") {
+      const faction = row.factionId === null ? undefined : rowById.get(row.factionId);
+      record.faction = faction ? externalIdOf(faction) : null;
+      record.race = row.race || undefined;
+      record.role = row.role || undefined;
+      record.status = row.statusText || undefined;
+    }
+    if (row.type === "event") {
+      record.day = row.day || undefined;
+      record.month = row.month || undefined;
+      record.year = row.year || undefined;
+      record.era = row.era === "before" ? "ДО" : "ПО";
+      const characterIds = (eventCharacterIds.get(row.id) ?? [])
+        .map((id) => rowById.get(id))
+        .filter((character): character is WorldEntityRow => Boolean(character))
+        .map(externalIdOf);
+      if (characterIds.length) record.characterIds = characterIds;
+    }
+    data[groupKey[row.type]].push(record);
+
+    // Ключи хранилища уже имеют вид images/<uuid>.<ext> — используем как путь.
+    if (row.imageKey) {
+      imageKeys.add(row.imageKey);
+      (imagePaths[row.type] ??= {})[externalId] = row.imageKey;
+    }
+    const mapKeys = mapKeysByEntity.get(row.id) ?? [];
+    if (mapKeys.length) {
+      for (const key of mapKeys) imageKeys.add(key);
+      (imageMapPaths[row.type] ??= {})[externalId] = mapKeys;
+    }
+  }
+
+  const images: Array<{ name: string; data: Buffer }> = [];
+  let skippedImages = 0;
+  for (const key of imageKeys) {
+    const asset = findMediaAsset(db, key);
+    if (!asset) {
+      skippedImages += 1;
+      continue;
+    }
+    try {
+      const stored = await getStorageForBackend(asset.backend).get(key);
+      images.push({ name: key, data: Buffer.from(stored.bytes) });
+    } catch {
+      skippedImages += 1;
+    }
+  }
+
+  const archive = zip([
+    { name: "data.js", data: Buffer.from(`window.WIKI_DATA = ${JSON.stringify(data)};`, "utf8") },
+    {
+      name: "imagePaths.js",
+      data: Buffer.from(
+        `window.IMAGE_PATHS = ${JSON.stringify(imagePaths)};\nwindow.IMAGE_MAP_PATHS = ${JSON.stringify(imageMapPaths)};`,
+        "utf8",
+      ),
+    },
+    ...images,
+  ]);
+  return {
+    worldId: input.worldId,
+    fileName: `wiki-${world.name}.zip`,
+    archiveBase64: archive.toString("base64"),
+    entities: rows.length,
+    images: images.length,
+    skippedImages,
+  };
 }

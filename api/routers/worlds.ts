@@ -12,6 +12,7 @@ import {
   worldRejectInputSchema,
   worldReviewInputSchema,
   worldUpdateInputSchema,
+  worldWikiExportInputSchema,
   worldWikiImportInputSchema,
 } from "../../contracts/worlds";
 import { getDb } from "../../db/connection";
@@ -20,6 +21,7 @@ import {
   approveWorldEntity,
   createWorld,
   createWorldEntity,
+  exportWorldWiki,
   getWorldEntityDetails,
   getWorldMeta,
   importWorldWiki,
@@ -53,6 +55,7 @@ export const worldsRouter = createRouter({
   update: masterProcedure.input(worldUpdateInputSchema).mutation(({ ctx, input }) => updateWorld(getDb(), ctx.user, input)),
   remove: masterProcedure.input(worldIdInputSchema).mutation(({ ctx, input }) => removeWorld(getDb(), ctx.user, input.id)),
   importWiki: masterProcedure.input(worldWikiImportInputSchema).mutation(({ ctx, input }) => importWorldWiki(getDb(), ctx.user, input)),
+  exportWiki: masterProcedure.input(worldWikiExportInputSchema).mutation(({ ctx, input }) => exportWorldWiki(getDb(), ctx.user, input)),
 
   createEntity: authedProcedure.input(worldEntityCreateInputSchema).mutation(({ ctx, input }) => createWorldEntity(getDb(), ctx.user, input)),
   updateEntity: authedProcedure.input(worldEntityUpdateInputSchema).mutation(({ ctx, input }) => updateWorldEntity(getDb(), ctx.user, input)),

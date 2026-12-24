@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
-import { BookOpen, ChevronRight, Globe2, Loader2, Map, Plus, Search, Settings, Shield, Upload, Users } from "lucide-react";
+import { BookOpen, ChevronRight, Download, Globe2, Loader2, Map, Plus, Search, Settings, Shield, Upload, Users } from "lucide-react";
+import { toast } from "sonner";
 import { trpc } from "@/providers/trpc";
 import { boardImageUrl } from "@/lib/media";
 import { trpcErrorMessage } from "@/lib/api";
@@ -69,6 +70,19 @@ function WorldBrowser({ world, me }: { world: WorldDto; me: UserDto }) {
   const [importOpen, setImportOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const isMaster = me.gameRole === "master";
+  const exportWiki = trpc.worlds.exportWiki.useMutation({
+    onSuccess: (result) => {
+      const bytes = Uint8Array.from(atob(result.archiveBase64), (char) => char.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = result.fileName;
+      link.click();
+      URL.revokeObjectURL(url);
+      toast.success(`Экспортировано записей: ${result.entities}`);
+    },
+    onError: (error) => toast.error(trpcErrorMessage(error, "Не удалось экспортировать мир")),
+  });
   const meta = metaQuery.data;
   const detailsQuery = trpc.worlds.getEntity.useQuery(
     { id: selectedId ?? 0 },
@@ -93,7 +107,7 @@ function WorldBrowser({ world, me }: { world: WorldDto; me: UserDto }) {
       </nav>
       <div className="wiki-master-actions">
         <button onClick={() => setEditor({ type: page === "characters" ? "character" : page === "factions" ? "faction" : "territory" })}><Plus /> Добавить</button>
-        {isMaster ? <><button onClick={() => setPermissionsOpen(true)}><Shield /> Права</button><button onClick={() => setImportOpen(true)}><Upload /> Импорт</button><button onClick={() => setSettingsOpen(true)} aria-label="Настройки"><Settings /></button></> : null}
+        {isMaster ? <><button onClick={() => setPermissionsOpen(true)}><Shield /> Права</button><button onClick={() => setImportOpen(true)}><Upload /> Импорт</button><button disabled={exportWiki.isPending} onClick={() => exportWiki.mutate({ worldId: world.id })}><Download /> Экспорт</button><button onClick={() => setSettingsOpen(true)} aria-label="Настройки"><Settings /></button></> : null}
       </div>
     </div>
     <div className="wiki-layout">
