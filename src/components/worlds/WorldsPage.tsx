@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
-import { BookOpen, ChevronRight, Globe2, Loader2, Map, Plus, Settings, Shield, Upload, Users } from "lucide-react";
+import { BookOpen, ChevronRight, Globe2, Loader2, Map, Plus, Search, Settings, Shield, Upload, Users } from "lucide-react";
 import { trpc } from "@/providers/trpc";
 import { boardImageUrl } from "@/lib/media";
 import { trpcErrorMessage } from "@/lib/api";
@@ -121,7 +121,7 @@ function WorldBrowser({ world, me }: { world: WorldDto; me: UserDto }) {
             : detailsQuery.isError || !details ? <div className="wiki-loading"><p>{trpcErrorMessage(detailsQuery.error, "Запись недоступна")}</p><Button className="mt-4" onClick={() => void detailsQuery.refetch()}>Повторить</Button></div>
             : <div className="wiki-detail"><EntityDetails details={details} me={me} onSelect={setSelectedId} onEdit={() => setEditor({ type: details.entity.type, entity: details.entity })} onDeleted={() => setSelectedId(null)} /></div>
         ) : <>
-          <Input className="wiki-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Поиск по миру…" />
+          <div className="wiki-search-wrap"><Search /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Поиск по миру…" /></div>
           <EntityCards key={page} worldId={world.id} page={page} search={search} onSelect={setSelectedId} />
         </>}
         {selected && locationTypes.has(selected.type) && children.length ? <div className="wiki-children"><h3>Связанные локации</h3><EntityCardGrid entities={children} cardList={false} onSelect={setSelectedId} /></div> : null}
@@ -138,9 +138,13 @@ const locationTypes = new Set<WorldEntityType>(["territory", "region", "city", "
 /** Постраничный список записей вкладки с серверным поиском и подгрузкой. */
 function EntityCards({ worldId, page, search, onSelect }: { worldId: number; page: Page; search: string; onSelect: (id: number) => void }) {
   const debouncedSearch = useDebouncedValue(search.trim());
+  // На главной без поиска — только территории верхнего уровня; с поиском —
+  // все уровни географии, иначе город/место из ветки не найти.
   const filter = page === "review"
     ? { reviewStatus: "review" as const, search: debouncedSearch || undefined }
-    : { type: PAGE_TYPE[page], search: debouncedSearch || undefined };
+    : page === "home" && debouncedSearch
+      ? { types: ["territory", "region", "city", "place"] as WorldEntityType[], search: debouncedSearch }
+      : { type: PAGE_TYPE[page], search: debouncedSearch || undefined };
   const list = useWorldEntities(worldId, filter, 50, { refetchInterval: 4000 });
 
   if (list.isLoading) return <p className="wiki-empty"><Loader2 className="inline size-4 animate-spin" /> Загрузка…</p>;
@@ -165,7 +169,7 @@ function Timeline({ worldId, chronologyName, zeroYearName, onSelect }: { worldId
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebouncedValue(search.trim());
   const list = useWorldEntities(worldId, { type: "event", sort: "date", search: debouncedSearch || undefined }, 50, { refetchInterval: 4000 });
-  return <aside className="wiki-timeline"><h2>Хронология</h2><p>{chronologyName} · нулевой год: {zeroYearName}</p><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Поиск по событиям…" />
+  return <aside className="wiki-timeline"><h2>Хронология</h2><p>{chronologyName} · нулевой год: {zeroYearName}</p><div className="wiki-search-wrap"><Search /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Поиск по событиям…" /></div>
     <div className="wiki-timeline-list">
       {list.items.length ? list.items.map((event) => <button key={event.id} onClick={() => onSelect(event.id)}><time>{[event.day, event.month, event.year].filter(Boolean).join(" ")} {event.era === "before" ? "до нулевого года" : ""}</time><strong>{event.name}</strong><span>{event.description}</span></button>) : null}
       {list.isLoading ? <p className="wiki-empty"><Loader2 className="inline size-4 animate-spin" /> Загрузка…</p> : null}

@@ -133,9 +133,12 @@ const wikiImageSchema = z.object({
 });
 export const worldWikiImportInputSchema = z.object({
   worldId: idSchema,
-  dataJs: z.string().min(2).max(5_000_000),
-  imagePathsJs: z.string().min(2).max(1_000_000),
+  /** data.js и imagePaths.js — вручную; не нужны, если передан архив. */
+  dataJs: z.string().min(2).max(5_000_000).optional(),
+  imagePathsJs: z.string().min(2).max(1_000_000).optional(),
   images: z.array(wikiImageSchema).max(30).default([]),
+  /** ZIP-архив по формату Wiki: data.js + imagePaths.js + папка images/. */
+  archiveBase64: z.string().min(100).max(90_000_000).optional(),
 });
 export type WorldWikiImportInput = z.infer<typeof worldWikiImportInputSchema>;
 
@@ -176,6 +179,8 @@ export interface WorldEntityDto {
   visibility: WorldVisibility;
   reviewComment: string;
   draftOfId: number | null;
+  /** Постоянный внешний идентификатор (из импорта Wiki); NULL у ручных записей. */
+  externalId: string | null;
   version: number;
   isMine: boolean;
   canEdit: boolean;
@@ -225,7 +230,10 @@ export interface WorldMetaDto {
 
 export interface WorldWikiImportResultDto {
   worldId: number;
+  /** Новые записи по типам. */
   imported: Record<string, number>;
+  /** Обновлённые существующие записи (совпадение по внешнему id или имени). */
+  updated: Record<string, number>;
   attachedImages: number;
   skippedImages: string[];
 }

@@ -106,6 +106,26 @@ export function tokensOverlap(
 }
 
 /**
+ * Группы наслоённых токенов — связные компоненты по пересечению областей
+ * (union-find): A на B и B на C — одна стопка, даже если A и C не
+ * соприкасаются. Возвращает корень группы для каждого индекса: у всех
+ * элементов одной стопки корень общий, поэтому состав группы не теряется.
+ */
+export function tokenStackRoots(
+  tokens: ReadonlyArray<{ cellX: number; cellY: number; size: number }>,
+): number[] {
+  const parent = tokens.map((_, index) => index);
+  const findRoot = (i: number): number =>
+    parent[i] === i ? i : (parent[i] = findRoot(parent[i]));
+  for (let i = 0; i < tokens.length; i += 1) {
+    for (let j = i + 1; j < tokens.length; j += 1) {
+      if (tokensOverlap(tokens[i], tokens[j])) parent[findRoot(i)] = findRoot(j);
+    }
+  }
+  return tokens.map((_, index) => findRoot(index));
+}
+
+/**
  * Hit-test по кругу токена. Возвращает id верхнего токена
  * (последний в массиве рисуется поверх) или null.
  */

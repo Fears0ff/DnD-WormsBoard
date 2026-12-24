@@ -9,7 +9,7 @@ import {
   isEditableTarget,
   screenToWorld,
   tokenCenterWorld,
-  tokensOverlap,
+  tokenStackRoots,
   zoomAt,
   type ViewState,
 } from "@/lib/geometry";
@@ -458,24 +458,15 @@ export function BoardCanvas(props: BoardCanvasProps) {
 
       // Стопки токенов (пересекающиеся области, в т.ч. разных размеров) —
       // штатная ситуация: верхний токен стопки помечается бейджем с числом
-      // токенов, а клик перебирает их по кругу (см. onPointerUp). Группы
-      // собираются union-find'ом: A на B и B на C — одна стопка.
+      // токенов, а клик перебирает их по кругу (см. onPointerUp). Группы —
+      // связные компоненты: A на B и B на C — одна стопка (tokenStackRoots).
       const positioned = p.tokens.map((t) =>
         drag?.tokenId === t.id && drag.moved ? { ...t, cellX: drag.cellX, cellY: drag.cellY } : t,
       );
-      const stackParent = positioned.map((_, index) => index);
-      const findRoot = (i: number): number =>
-        stackParent[i] === i ? i : (stackParent[i] = findRoot(stackParent[i]));
-      for (let i = 0; i < positioned.length; i += 1) {
-        for (let j = i + 1; j < positioned.length; j += 1) {
-          if (tokensOverlap(positioned[i], positioned[j])) {
-            stackParent[findRoot(i)] = findRoot(j);
-          }
-        }
-      }
+      const stackRoots = tokenStackRoots(positioned);
       const stacks = new Map<number, { count: number; topId: number }>();
       positioned.forEach((t, index) => {
-        const root = findRoot(index);
+        const root = stackRoots[index];
         const entry = stacks.get(root);
         // positioned идёт в порядке отрисовки: верхний — последний в группе.
         stacks.set(root, { count: (entry?.count ?? 0) + 1, topId: t.id });

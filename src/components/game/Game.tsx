@@ -13,7 +13,7 @@ import {
   type PendingMoves,
 } from "@/lib/pendingMoves";
 import { useGameSync } from "@/hooks/useGameSync";
-import { tokensOverlap } from "@/lib/geometry";
+import { tokenStackRoots } from "@/lib/geometry";
 import { BoardCanvas } from "@/components/board/BoardCanvas";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -108,13 +108,15 @@ export function Game() {
     return next;
   }, [displayTokens, selectedTokenId]);
 
-  // Стопка выбранного токена: все токены с пересекающейся областью,
-  // включая токены других размеров (как бейдж стопки в BoardCanvas).
+  // Стопка выбранного токена: ВСЯ группа наслоения (связная компонента
+  // по пересечению областей, как бейдж стопки в BoardCanvas), включая
+  // токены других размеров и цепочки «A на B, B на C».
   const selectedStack = useMemo(() => {
     if (selectedTokenId === null) return EMPTY_STACK;
-    const selected = displayTokens.find((token) => token.id === selectedTokenId);
-    if (!selected) return EMPTY_STACK;
-    return displayTokens.filter((token) => tokensOverlap(token, selected));
+    const selectedIndex = displayTokens.findIndex((token) => token.id === selectedTokenId);
+    if (selectedIndex < 0) return EMPTY_STACK;
+    const roots = tokenStackRoots(displayTokens);
+    return displayTokens.filter((_, index) => roots[index] === roots[selectedIndex]);
   }, [displayTokens, selectedTokenId]);
 
   /** Drag завершён: локальная позиция остаётся pending до settle мутации. */

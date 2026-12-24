@@ -362,6 +362,13 @@ export const worldEntities = sqliteTable(
     visibility: text("visibility", { enum: ["all", "master"] }).notNull().default("all"),
     reviewComment: text("review_comment").notNull().default(""),
     draftOfId: integer("draft_of_id"),
+    /**
+     * Постоянный внешний идентификатор записи (из импорта Wiki): стабилен
+     * между импортами, позволяет обновлять записи вместо дублирования.
+     * У записей, созданных вручную, NULL (SQLite допускает много NULL
+     * в уникальном индексе).
+     */
+    externalId: text("external_id"),
     version: integer("version").notNull().default(1),
     /**
      * JS-lower() конкатенация name/description/race/role для
@@ -380,6 +387,7 @@ export const worldEntities = sqliteTable(
     index("world_entities_list_idx").on(t.worldId, t.type, t.name, t.id),
     index("world_entities_world_parent_idx").on(t.worldId, t.parentId),
     index("world_entities_world_review_idx").on(t.worldId, t.reviewStatus),
+    uniqueIndex("world_entities_external_idx").on(t.worldId, t.externalId),
   ],
 );
 

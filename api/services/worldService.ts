@@ -22,7 +22,6 @@ import type { z } from "zod";
 import {
   authorNames,
   copyEventCharacters,
-  countWorldEntities,
   deleteWorldEntityRow,
   deleteWorldPermission,
   deleteWorldRow,
@@ -54,6 +53,7 @@ import {
 import { findUserById } from "../repositories/users";
 import { isMediaVisible } from "../repositories/media";
 import { deleteAssetIfUnreferenced, uploadImage } from "./mediaService";
+import { unzip, type ZipEntry } from "./zipReader";
 
 type ApproveInput = z.infer<typeof worldApproveInputSchema>;
 
@@ -259,6 +259,7 @@ class EntityDtoAssembler {
       visibility: row.visibility,
       reviewComment: row.reviewComment,
       draftOfId: row.draftOfId,
+      externalId: row.externalId,
       version: row.version,
       isMine: row.authorId === this.user.id,
       canEdit,
@@ -746,6 +747,46 @@ function requireWikiData(value: unknown): WikiData {
   return data as WikiData;
 }
 
+/** Источники импорта: поля запроса напрямую либо ZIP-архив формата Wiki. */
+function resolveImportSources(input: WorldWikiImportInput): {
+  dataJs: string;
+  imagePathsJs: string;
+  images: Array<{ path: string; dataBase64: string }>;
+} {
+  if (!input.archiveBase64) {
+    if (!input.dataJs || !input.imagePathsJs) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Передайте data.js и imagePaths.js или ZIP-архив" });
+    }
+    return { dataJs: input.dataJs, imagePathsJs: input.imagePathsJs, images: input.images };
+  }
+  let entries: ZipEntry[];
+  try {
+    entries = unzip(Buffer.from(input.archiveBase64, "base64"));
+  } catch (error) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: error instanceof Error ? error.message : "Не удалось прочитать ZIP-архив",
+    });
+  }
+  const normalized = (name: string) => name.replace(/\\/g, "/");
+  const dataEntry = entries.find((entry) => normalized(entry.name).endsWith("data.js"));
+  const pathsEntry = entries.find((entry) => normalized(entry.name).endsWith("imagePaths.js"));
+  if (!dataEntry || !pathsEntry) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "В архиве не найдены data.js и imagePaths.js" });
+  }
+  const images = entries
+    .filter((entry) => /(^|\/)images\/[^/]+$/.test(normalized(entry.name)))
+    .map((entry) => {
+      const name = normalized(entry.name);
+      return { path: `images/${name.slice(name.lastIndexOf("/") + 1)}`, dataBase64: entry.data.toString("base64") };
+    });
+  return {
+    dataJs: dataEntry.data.toString("utf8"),
+    imagePathsJs: pathsEntry.data.toString("utf8"),
+    images,
+  };
+}
+
 export async function importWorldWiki(
   db: AppDatabase,
   user: UserRow,
@@ -753,15 +794,13 @@ export async function importWorldWiki(
 ): Promise<WorldWikiImportResultDto> {
   requireMaster(user);
   requireWorld(db, input.worldId);
-  if (countWorldEntities(db, input.worldId) > 0) {
-    throw new TRPCError({ code: "CONFLICT", message: "Импорт возможен только в пустой мир" });
-  }
-  const data = requireWikiData(parseAssignedJson(input.dataJs, "WIKI_DATA"));
-  const paths = parseAssignedJson(input.imagePathsJs, "IMAGE_PATHS") as Record<string, Record<string, string>>;
-  const mapPaths = input.imagePathsJs.includes("IMAGE_MAP_PATHS")
-    ? parseAssignedJson(input.imagePathsJs, "IMAGE_MAP_PATHS") as Record<string, Record<string, string[]>>
+  const sources = resolveImportSources(input);
+  const data = requireWikiData(parseAssignedJson(sources.dataJs, "WIKI_DATA"));
+  const paths = parseAssignedJson(sources.imagePathsJs, "IMAGE_PATHS") as Record<string, Record<string, string>>;
+  const mapPaths = sources.imagePathsJs.includes("IMAGE_MAP_PATHS")
+    ? parseAssignedJson(sources.imagePathsJs, "IMAGE_MAP_PATHS") as Record<string, Record<string, string[]>>
     : {};
-  const supplied = new Map(input.images.map((image) => [image.path, image.dataBase64]));
+  const supplied = new Map(sources.images.map((image) => [image.path, image.dataBase64]));
   const uploaded = new Map<string, string>();
   const referenced = new Set<string>();
   for (const group of Object.values(paths)) {
@@ -779,47 +818,90 @@ export async function importWorldWiki(
     }
 
     return db.transaction((tx) => {
-      if (countWorldEntities(tx, input.worldId) > 0) {
-        throw new TRPCError({ code: "CONFLICT", message: "Импорт возможен только в пустой мир" });
+      // Повторный импорт не дублирует записи: совпадение ищется по внешнему
+      // id, затем по паре «тип + имя». Черновики (draftOfId) не трогаем.
+      const existingRows = tx.select().from(worldEntitiesTable)
+        .where(eq(worldEntitiesTable.worldId, input.worldId)).all()
+        .filter((row) => row.draftOfId === null);
+      const byExternal = new Map<string, WorldEntityRow>();
+      const byTypeName = new Map<string, WorldEntityRow>();
+      for (const row of existingRows) {
+        if (row.externalId) byExternal.set(row.externalId, row);
+        byTypeName.set(`${row.type}${row.name.toLowerCase()}`, row);
       }
       const ids = new Map<string, number>();
+      for (const [externalId, row] of byExternal) ids.set(externalId, row.id);
       const imported: Record<string, number> = {};
+      const updated: Record<string, number> = {};
       const groups: Array<[keyof WikiData, WorldEntityRow["type"]]> = [
         ["territories", "territory"], ["regions", "region"], ["cities", "city"], ["places", "place"],
         ["factions", "faction"], ["characters", "character"], ["events", "event"],
       ];
       for (const [key, type] of groups) {
         imported[key] = 0;
+        updated[key] = 0;
         for (const item of data[key]) {
+          const name = item.name ?? item.title ?? "Без названия";
           const parentOldId = type === "region" ? item.territoryId : type === "city" ? item.regionId
             : type === "place" || type === "character" || type === "event" ? item.placeId || item.cityId : undefined;
           const parentId = parentOldId ? ids.get(parentOldId) : undefined;
           if (parentOldId && parentId === undefined) {
-            throw new TRPCError({ code: "BAD_REQUEST", message: `Не найдена родительская запись для «${item.name ?? item.title}»` });
+            throw new TRPCError({ code: "BAD_REQUEST", message: `Не найдена родительская запись для «${name}»` });
           }
           if (["region", "place"].includes(type) && parentId === undefined) {
-            throw new TRPCError({ code: "BAD_REQUEST", message: `Не указана родительская локация для «${item.name ?? item.title}»` });
+            throw new TRPCError({ code: "BAD_REQUEST", message: `Не указана родительская локация для «${name}»` });
           }
           const factionId = item.faction ? ids.get(item.faction) : undefined;
           if (item.faction && factionId === undefined) {
-            throw new TRPCError({ code: "BAD_REQUEST", message: `Не найдена фракция для «${item.name ?? item.title}»` });
+            throw new TRPCError({ code: "BAD_REQUEST", message: `Не найдена фракция для «${name}»` });
           }
           const eventCharacterIds = type === "event" ? item.characterIds?.map((id) => ids.get(id)) : undefined;
           if (eventCharacterIds?.some((id) => id === undefined)) {
-            throw new TRPCError({ code: "BAD_REQUEST", message: `Не найден участник события «${item.name ?? item.title}»` });
+            throw new TRPCError({ code: "BAD_REQUEST", message: `Не найден участник события «${name}»` });
           }
           const imagePath = paths[type]?.[item.id];
-          const mapKeys = (mapPaths[type]?.[item.id] ?? [])
+          const itemMapPaths = mapPaths[type]?.[item.id];
+          const mapKeys = (itemMapPaths ?? [])
             .map((path) => uploaded.get(path))
             .filter((key): key is string => Boolean(key))
             .slice(0, 3);
+
+          const existing = byExternal.get(item.id) ?? byTypeName.get(`${type}${name.toLowerCase()}`);
+          if (existing) {
+            const updatedRow = updateWorldEntityRow(tx, existing.id, {
+              parentId: parentId ?? null,
+              factionId: factionId ?? null,
+              name,
+              description: item.description ?? "",
+              race: item.race ?? "",
+              role: item.role ?? "",
+              statusText: item.status ?? "",
+              day: item.day ?? "",
+              month: item.month ?? "",
+              year: item.year ?? "",
+              era: item.era === "ДО" ? "before" : "after",
+              imageKey: imagePath ? uploaded.get(imagePath) ?? existing.imageKey : existing.imageKey,
+              visibility: item.masterOnly ? "master" : "all",
+              // Запись, найденная по имени, получает внешний id для будущих импортов.
+              externalId: existing.externalId ?? item.id,
+            });
+            if (!updatedRow) {
+              throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: `Не удалось обновить запись «${name}»` });
+            }
+            if (itemMapPaths) replaceMapKeys(tx, existing.id, mapKeys);
+            if (eventCharacterIds) replaceEventCharacters(tx, existing.id, eventCharacterIds as number[]);
+            ids.set(item.id, existing.id);
+            updated[key] += 1;
+            continue;
+          }
+
           const row = insertWorldEntity(tx, {
             worldId: input.worldId,
             type,
             parentId: parentId ?? null,
             factionId: factionId ?? null,
             authorId: user.id,
-            name: item.name ?? item.title ?? "Без названия",
+            name,
             description: item.description ?? "",
             race: item.race ?? "",
             role: item.role ?? "",
@@ -831,6 +913,7 @@ export async function importWorldWiki(
             imageKey: imagePath ? uploaded.get(imagePath) ?? null : null,
             reviewStatus: "published",
             visibility: item.masterOnly ? "master" : "all",
+            externalId: item.id,
           });
           ids.set(item.id, row.id);
           imported[key] += 1;
@@ -843,6 +926,7 @@ export async function importWorldWiki(
       return {
         worldId: input.worldId,
         imported,
+        updated,
         attachedImages: uploaded.size,
         skippedImages: [...referenced].filter((path) => !uploaded.has(path)),
       };

@@ -88,6 +88,7 @@ describe("bundled world wiki", () => {
     const result = await caller.worlds.importWiki(input);
     const importedCount = Object.values(result.imported).reduce((sum, count) => sum + count, 0);
     expect(importedCount).toBe(492);
+    expect(Object.values(result.updated).reduce((sum, count) => sum + count, 0)).toBe(0);
     expect(result.attachedImages).toBe(3);
     expect(result.skippedImages).toEqual([]);
 
@@ -95,9 +96,100 @@ describe("bundled world wiki", () => {
     expect(total).toBe(importedCount);
     expect(items.filter((entity) => entity.mapKeys.length > 0)).toHaveLength(2);
 
-    await expectTrpcError(caller.worlds.importWiki(input), "CONFLICT");
+    // Повторный импорт обновляет записи по внешним id, не дублируя их.
+    const again = await caller.worlds.importWiki(input);
+    expect(Object.values(again.updated).reduce((sum, count) => sum + count, 0)).toBe(492);
+    expect(Object.values(again.imported).reduce((sum, count) => sum + count, 0)).toBe(0);
+    expect((await listAll(caller, world.id)).total).toBe(492);
   }, 30_000);
+
+  it("updates same-named records instead of duplicating them", async () => {
+    const { caller } = await masterCaller();
+    const world = await createWorld(caller, "Прайм");
+    await caller.worlds.createEntity({ worldId: world.id, type: "territory", name: "Азель" });
+
+    const dataJs = `window.WIKI_DATA = ${JSON.stringify({
+      territories: [{ id: "t1", name: "Азель", description: "Обновлённое описание" }],
+      regions: [], cities: [], places: [], characters: [], factions: [], events: [],
+    })};`;
+    const imagePathsJs = "window.IMAGE_PATHS = {};";
+
+    const result = await caller.worlds.importWiki({ worldId: world.id, dataJs, imagePathsJs, images: [] });
+    expect(result.imported.territories).toBe(0);
+    expect(result.updated.territories).toBe(1);
+
+    const { items, total } = await listAll(caller, world.id);
+    expect(total).toBe(1);
+    // Запись обновлена по имени и получила внешний id для будущих импортов.
+    expect(items[0].description).toBe("Обновлённое описание");
+    expect(items[0].externalId).toBe("t1");
+  });
+
+  it("imports data and images from a ZIP archive", async () => {
+    const { caller } = await masterCaller();
+    const world = await createWorld(caller, "Прайм");
+    // Валидный 1×1 PNG: validateImageBytes проверяет содержимое.
+    const pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    const dataJs = `window.WIKI_DATA = ${JSON.stringify({
+      territories: [{ id: "t1", name: "Азель" }],
+      regions: [], cities: [], places: [], characters: [], factions: [], events: [],
+    })};`;
+    const imagePathsJs = `window.IMAGE_PATHS = { "territory": { "t1": "images/pic.png" } };`;
+
+    const archive = buildStoreZip({
+      "data.js": Buffer.from(dataJs, "utf8"),
+      "imagePaths.js": Buffer.from(imagePathsJs, "utf8"),
+      "images/pic.png": Buffer.from(pngBase64, "base64"),
+    });
+    const result = await caller.worlds.importWiki({
+      worldId: world.id, images: [], archiveBase64: archive.toString("base64"),
+    });
+
+    expect(result.imported.territories).toBe(1);
+    expect(result.attachedImages).toBe(1);
+    const { items } = await listAll(caller, world.id);
+    expect(items[0].imageKey).not.toBeNull();
+  });
 });
+
+/** Минимальный ZIP (метод store) для тестов распаковки архива импорта. */
+function buildStoreZip(entries: Record<string, Buffer>): Buffer {
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+  for (const [name, data] of Object.entries(entries)) {
+    const nameBytes = Buffer.from(name, "utf8");
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0, 8);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBytes.length, 26);
+    localParts.push(local, nameBytes, data);
+
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0, 10);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(nameBytes.length, 28);
+    central.writeUInt32LE(offset, 42);
+    centralParts.push(central, nameBytes);
+    offset += 30 + nameBytes.length + data.length;
+  }
+  const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
+  const count = Object.keys(entries).length;
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(count, 8);
+  eocd.writeUInt16LE(count, 10);
+  eocd.writeUInt32LE(centralSize, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...localParts, ...centralParts, eocd]);
+}
 
 describe("world entity paging", () => {
   it("paginates with SQL totals and a stable name+id ordering", async () => {

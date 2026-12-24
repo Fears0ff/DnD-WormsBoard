@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Database, FileJson, Images, Upload } from "lucide-react";
+import { Database, FileArchive, FileJson, Images, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/providers/trpc";
 import { fileToBase64 } from "@/lib/media";
@@ -22,6 +22,7 @@ async function fetchRequired(path: string): Promise<Response> {
 }
 
 export function WorldWikiImportDialog({ open, onOpenChange, world }: { open: boolean; onOpenChange: (open: boolean) => void; world: WorldDto }) {
+  const archiveRef = useRef<HTMLInputElement>(null);
   const dataRef = useRef<HTMLInputElement>(null);
   const pathsRef = useRef<HTMLInputElement>(null);
   const imagesRef = useRef<HTMLInputElement>(null);
@@ -45,10 +46,16 @@ export function WorldWikiImportDialog({ open, onOpenChange, world }: { open: boo
   };
 
   const runManual = async () => {
+    const archiveFile = archiveRef.current?.files?.[0];
+    if (archiveFile) {
+      // Архив содержит и данные, и изображения — файлы ниже не нужны.
+      await run({ worldId: world.id, images: [], archiveBase64: await fileToBase64(archiveFile) });
+      return;
+    }
     const dataFile = dataRef.current?.files?.[0];
     const pathsFile = pathsRef.current?.files?.[0];
     if (!dataFile || !pathsFile) {
-      toast.error("Выберите data.js и imagePaths.js");
+      toast.error("Выберите ZIP-архив или пару data.js и imagePaths.js");
       return;
     }
     const images = await Promise.all(Array.from(imagesRef.current?.files ?? []).map(async (file) => ({
@@ -94,7 +101,7 @@ export function WorldWikiImportDialog({ open, onOpenChange, world }: { open: boo
   };
 
   return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="sm:max-w-lg">
-    <DialogHeader><DialogTitle className="text-sm">Импорт Wiki в «{world.name}»</DialogTitle><DialogDescription className="text-xs">Импорт доступен только в пустой мир. Данные появятся как опубликованные, прежние скрытые записи останутся доступны только мастеру.</DialogDescription></DialogHeader>
+    <DialogHeader><DialogTitle className="text-sm">Импорт Wiki в «{world.name}»</DialogTitle><DialogDescription className="text-xs">Записи с совпадающими именами обновляются, новые добавляются как опубликованные. Черновики пользователей импорт не трогает.</DialogDescription></DialogHeader>
     <div className="space-y-4">
       <div className="rounded-md border p-3">
         <p className="text-xs font-medium">База «Прайм» включена в поставку</p>
@@ -103,11 +110,12 @@ export function WorldWikiImportDialog({ open, onOpenChange, world }: { open: boo
       </div>
       <div className="space-y-3 border-t pt-3">
         <p className="text-xs font-medium text-muted-foreground">Импорт другой базы вручную</p>
+        <div className="space-y-1.5"><Label className="flex items-center gap-1.5 text-xs"><FileArchive className="size-3.5" /> ZIP-архив</Label><Input ref={archiveRef} type="file" accept=".zip,application/zip,application/x-zip-compressed" /><p className="text-[10px] text-muted-foreground">Архив по формату Wiki: data.js, imagePaths.js и папка images с изображениями. При выбранном архиве файлы ниже не нужны.</p></div>
         <div className="space-y-1.5"><Label className="flex items-center gap-1.5 text-xs"><FileJson className="size-3.5" /> data.js</Label><Input ref={dataRef} type="file" accept=".js,text/javascript" /></div>
         <div className="space-y-1.5"><Label className="flex items-center gap-1.5 text-xs"><FileJson className="size-3.5" /> imagePaths.js</Label><Input ref={pathsRef} type="file" accept=".js,text/javascript" /></div>
         <div className="space-y-1.5"><Label className="flex items-center gap-1.5 text-xs"><Images className="size-3.5" /> Изображения из папки images</Label><Input ref={imagesRef} type="file" accept="image/png,image/jpeg,image/webp" multiple /><p className="text-[10px] text-muted-foreground">Будут перенесены только файлы, на которые есть ссылки в imagePaths.js. Остальные не сопоставляются автоматически.</p></div>
       </div>
-      {result ? <div className="rounded-md border p-3 text-xs"><p className="font-medium">Перенесено: {Object.values(result.imported).reduce((sum, count) => sum + count, 0)} записей</p><p className="mt-1 text-muted-foreground">Изображений: {result.attachedImages}{result.skippedImages.length ? ` · без файлов: ${result.skippedImages.length}` : ""}</p></div> : null}
+      {result ? <div className="rounded-md border p-3 text-xs"><p className="font-medium">Добавлено: {Object.values(result.imported).reduce((sum, count) => sum + count, 0)} · обновлено: {Object.values(result.updated).reduce((sum, count) => sum + count, 0)}</p><p className="mt-1 text-muted-foreground">Изображений: {result.attachedImages}{result.skippedImages.length ? ` · без файлов: ${result.skippedImages.length}` : ""}</p></div> : null}
     </div>
     <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Закрыть</Button><Button disabled={pending} onClick={() => void runManual()}><Upload className="size-4" /> Импортировать файлы</Button></DialogFooter>
   </DialogContent></Dialog>;

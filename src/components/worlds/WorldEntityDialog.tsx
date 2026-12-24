@@ -21,6 +21,18 @@ const allowedParents: Partial<Record<WorldEntityType, WorldEntityType[]>> = {
   region: ["territory"], city: ["region"], place: ["city"], character: ["city", "place"], event: ["city", "place"],
 };
 
+/** Уровни географии от корня вниз — основа каскадного выбора локации. */
+const LOCATION_CHAIN: WorldEntityType[] = ["territory", "region", "city", "place"];
+
+/** Глубина каскада географии для типа записи: 0 — выбора локации нет. */
+function chainDepth(type: WorldEntityType): number {
+  if (type === "region") return 1;
+  if (type === "city") return 2;
+  if (type === "place") return 3;
+  if (type === "character" || type === "event") return 4;
+  return 0;
+}
+
 export function WorldEntityDialog({ world, type: initialType, entity, onClose, onSaved }: {
   world: WorldDto; type: WorldEntityType; entity?: WorldEntityDto;
   onClose: () => void; onSaved: (id: number) => void;
@@ -28,7 +40,9 @@ export function WorldEntityDialog({ world, type: initialType, entity, onClose, o
   const [type, setType] = useState<WorldEntityType>(initialType);
   const [name, setName] = useState(entity?.name ?? "");
   const [description, setDescription] = useState(entity?.description ?? "");
-  const [parentId, setParentId] = useState<number | null>(entity?.parentId ?? null);
+  // Каскад географии: [территория, регион, город, место]. parentId записи —
+  // самый глубокий выбранный уровень (для персонажа/события — город/место).
+  const [chain, setChain] = useState<(number | null)[]>([null, null, null, null]);
   const [factionId, setFactionId] = useState<number | null>(entity?.factionId ?? null);
   const [race, setRace] = useState(entity?.race ?? "");
   const [role, setRole] = useState(entity?.role ?? "");
@@ -50,17 +64,56 @@ export function WorldEntityDialog({ world, type: initialType, entity, onClose, o
   );
   const entities = optionsQuery.data ?? [];
   const parentRequired = ["region", "city", "place"].includes(type);
-  const parents = entities.filter((item) => allowedParents[type]?.includes(item.type) && item.id !== entity?.id);
   const factions = entities.filter((item) => item.type === "faction" && item.id !== entity?.id);
-  // Длинные списки — комбобоксы с активным поиском.
-  const parentOptions: ComboboxOption[] = [
-    ...(!parentRequired ? [{ value: "none", label: "Без локации" }] : []),
-    ...parents.map((item) => ({ value: String(item.id), label: `${item.name} · ${WORLD_TYPE_LABELS[item.type]}` })),
-  ];
   const factionOptions: ComboboxOption[] = [
     { value: "none", label: "Без фракции" },
     ...factions.map((item) => ({ value: String(item.id), label: item.name })),
   ];
+
+  // Каскад географии: каждый уровень фильтруется выбранным родителем —
+  // регионы только выбранной территории, города только выбранного региона.
+  const depth = chainDepth(type);
+  const activeChain = chain.slice(0, depth);
+  // При редактировании разворачиваем parentId записи в каскад, когда
+  // догрузились варианты (условный сброс при render — паттерн React).
+  const [chainEntityId, setChainEntityId] = useState<number | undefined>(undefined);
+  if (entity && optionsQuery.data && chainEntityId !== entity.id) {
+    setChainEntityId(entity.id);
+    const byId = new Map(optionsQuery.data.map((item) => [item.id, item]));
+    const restored: (number | null)[] = [null, null, null, null];
+    const seen = new Set<number>();
+    let cursor = entity.parentId !== null ? byId.get(entity.parentId) : undefined;
+    while (cursor && !seen.has(cursor.id)) {
+      seen.add(cursor.id);
+      const level = LOCATION_CHAIN.indexOf(cursor.type);
+      if (level >= 0) restored[level] = cursor.id;
+      cursor = cursor.parentId !== null ? byId.get(cursor.parentId) : undefined;
+    }
+    setChain(restored);
+  }
+  const parentId = type === "character" || type === "event"
+    ? activeChain[3] ?? activeChain[2] ?? null
+    : depth > 0 ? activeChain[depth - 1] : null;
+  const selectLevel = (level: number, value: string) => {
+    setChain((prev) => {
+      const next = prev.slice();
+      next[level] = value === "none" ? null : Number(value);
+      // Смена уровня сбрасывает все нижележащие — фильтрация сохраняется.
+      for (let i = level + 1; i < next.length; i += 1) next[i] = null;
+      return next;
+    });
+  };
+  const levelOptions = (level: number): ComboboxOption[] => {
+    const required = level === depth - 1 && parentRequired;
+    const blocked = level > 0 && activeChain[level - 1] === null;
+    return [
+      ...(required ? [] : [{ value: "none", label: level === 0 && !parentRequired ? "Без локации" : "Не выбрано" }]),
+      ...(blocked ? [] : entities
+        .filter((item) => item.type === LOCATION_CHAIN[level] && item.id !== entity?.id
+          && (level === 0 || item.parentId === activeChain[level - 1]))
+        .map((item) => ({ value: String(item.id), label: item.name }))),
+    ];
+  };
   const characters = entities.filter((item) => item.type === "character" && item.id !== entity?.id);
 
   const save = () => {
@@ -88,9 +141,9 @@ export function WorldEntityDialog({ world, type: initialType, entity, onClose, o
   return <Dialog open onOpenChange={(open) => !open && onClose()}><DialogContent className="flex max-h-[90dvh] max-w-[calc(100vw-1rem)] flex-col sm:max-w-3xl">
     <DialogHeader><DialogTitle className="text-sm">{entity ? `Изменить: ${entity.name}` : "Новая запись"}</DialogTitle><DialogDescription className="text-xs">{entity ? "Изменения общей записи сохранятся отдельным черновиком до ревью." : "Запись сохранится как личный черновик, видимый вам и мастеру."}</DialogDescription></DialogHeader>
     <ScrollArea className="min-h-0 flex-1 pr-3"><div className="space-y-4 pb-2">
-      {!entity ? <Field label="Тип записи"><Select value={type} onValueChange={(value) => { setType(value as WorldEntityType); setParentId(null); }}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent>{Object.entries(WORLD_TYPE_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></Field> : null}
+      {!entity ? <Field label="Тип записи"><Select value={type} onValueChange={(value) => { setType(value as WorldEntityType); setChain([null, null, null, null]); }}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent>{Object.entries(WORLD_TYPE_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></Field> : null}
       <Field label="Название"><Input autoFocus value={name} maxLength={160} onChange={(e) => setName(e.target.value)} /></Field>
-      {allowedParents[type] ? <Field label={type === "character" || type === "event" ? "Город или место" : "Родительская локация"}><Combobox value={parentId ? String(parentId) : "none"} onChange={(value) => setParentId(value === "none" ? null : Number(value))} options={parentOptions} placeholder="Выберите локацию" /></Field> : null}
+      {depth > 0 ? <Field label={type === "character" || type === "event" ? "География (город или место)" : "Родительская локация"}><div className="grid gap-3 sm:grid-cols-2">{LOCATION_CHAIN.slice(0, depth).map((levelType, level) => <Combobox key={levelType} value={activeChain[level] !== null ? String(activeChain[level]) : "none"} onChange={(value) => selectLevel(level, value)} options={levelOptions(level)} placeholder={WORLD_TYPE_LABELS[levelType]} searchPlaceholder={`Поиск: ${WORLD_TYPE_LABELS[levelType].toLowerCase()}…`} />)}</div></Field> : null}
       <Field label="Описание"><Textarea value={description} onChange={(e) => setDescription(e.target.value)} className="min-h-28" maxLength={300_000} /></Field>
       {type === "character" ? <>
         <div className="grid gap-3 sm:grid-cols-3"><Field label="Раса"><Input value={race} onChange={(e) => setRace(e.target.value)} /></Field><Field label="Роль"><Input value={role} onChange={(e) => setRole(e.target.value)} /></Field><Field label="Статус"><Input value={statusText} onChange={(e) => setStatusText(e.target.value)} /></Field></div>
