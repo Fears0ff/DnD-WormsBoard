@@ -122,10 +122,11 @@
 .wiki-detail { border-radius: 16px; background: #1e2a4a; padding: 20px; }
 .wiki-children { margin-top: 24px; padding-top: 20px; border-top: 1px solid #2a3a5c; }
 .wiki-children h3 { color: #b8d0f0; font-weight: 400; }
-.wiki-timeline { width: 25%; min-width: 290px; max-width: 400px; padding: 20px 15px; background: #16213e; border-left: 2px solid #2a3a5c; }
+/* Хронология: липкое окно во весь экран со своей прокруткой списка. */
+.wiki-timeline { position: sticky; top: 0; align-self: flex-start; height: 100dvh; display: flex; flex-direction: column; width: 25%; min-width: 290px; max-width: 400px; padding: 20px 15px; background: #16213e; border-left: 2px solid #2a3a5c; box-sizing: border-box; }
 .wiki-timeline h2 { color: #b8d0f0; font-size: 1.2rem; font-weight: 300; }
 .wiki-timeline > p { margin: 5px 0 14px; color: #aab8d8; font-size: .7rem; }
-.wiki-timeline-list { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.wiki-timeline-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; margin-top: 14px; padding-right: 4px; }
 .wiki-timeline-list button { display: flex; flex-direction: column; gap: 3px; padding: 10px; text-align: left; border-left: 3px solid #4b6fa0; border-radius: 6px; background: #1e2a4a; }
 .wiki-timeline-list button:hover { background: #2a3f66; }
 .wiki-timeline-list time { color: #7fc9ff; font-size: .72rem; font-weight: 600; }

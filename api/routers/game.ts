@@ -16,10 +16,13 @@ import {
   tokenMoveInputSchema,
   tokenUpdateInputSchema,
   tokensClearInputSchema,
+  zoneCreateInputSchema,
+  zoneIdInputSchema,
 } from "../../contracts/game";
 import { getDb } from "../../db/connection";
 import {
   addToken,
+  addZone,
   adjustTokenHp,
   clearTokens,
   createBoard,
@@ -29,6 +32,7 @@ import {
   removeBoard,
   removeCampaign,
   removeToken,
+  removeZone,
   renameBoard,
   renameCampaign,
   setActiveBoard,
@@ -157,6 +161,22 @@ export const tokensRouter = createRouter({
       const { value, revision } = await clearTokens(getDb(), input.boardId);
       return { ...value, revision };
     }),
+});
+
+/**
+ * Drawn AoE zones: any participant places them (players mark spell areas);
+ * removal is limited to the creator and the master (enforced in the service).
+ */
+export const zonesRouter = createRouter({
+  add: authedProcedure.input(zoneCreateInputSchema).mutation(({ ctx, input }) => {
+    const { value, revision } = addZone(getDb(), ctx.user, input);
+    return { zone: value, revision };
+  }),
+
+  remove: authedProcedure.input(zoneIdInputSchema).mutation(({ ctx, input }) => {
+    const { value, revision } = removeZone(getDb(), ctx.user, input.id);
+    return { ...value, revision };
+  }),
 });
 
 export const initiativeRouter = createRouter({

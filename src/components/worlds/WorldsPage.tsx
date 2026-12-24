@@ -130,15 +130,18 @@ function WorldBrowser({ world, me }: { world: WorldDto; me: UserDto }) {
             <span>{page === "home" ? "Территории" : page === "characters" ? "Персонажи" : page === "factions" ? "Фракции" : "Ревью"}</span>
           )}
         </div>
-        {selectedId !== null ? (
+        <div className="wiki-search-wrap"><Search /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={selected ? `Поиск в «${selected.name}»…` : "Поиск по миру…"} /></div>
+        {search.trim() ? (
+          // Поиск всегда активен: при открытой записи ищет только в её потомках.
+          <EntityCards key={`search-${page}-${selectedId ?? 0}`} worldId={world.id} page={page} search={search} scopeId={page === "home" ? selectedId : null} onSelect={(id) => { setSelectedId(id); setSearch(""); }} />
+        ) : selectedId !== null ? (
           detailsQuery.isLoading ? <div className="wiki-loading"><Loader2 className="animate-spin" /> Загрузка записи…</div>
             : detailsQuery.isError || !details ? <div className="wiki-loading"><p>{trpcErrorMessage(detailsQuery.error, "Запись недоступна")}</p><Button className="mt-4" onClick={() => void detailsQuery.refetch()}>Повторить</Button></div>
             : <div className="wiki-detail"><EntityDetails details={details} me={me} onSelect={setSelectedId} onEdit={() => setEditor({ type: details.entity.type, entity: details.entity })} onDeleted={() => setSelectedId(null)} /></div>
-        ) : <>
-          <div className="wiki-search-wrap"><Search /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Поиск по миру…" /></div>
-          <EntityCards key={page} worldId={world.id} page={page} search={search} onSelect={setSelectedId} />
-        </>}
-        {selected && locationTypes.has(selected.type) && children.length ? <div className="wiki-children"><h3>Связанные локации</h3><EntityCardGrid entities={children} cardList={false} onSelect={setSelectedId} /></div> : null}
+        ) : (
+          <EntityCards key={page} worldId={world.id} page={page} search="" onSelect={setSelectedId} />
+        )}
+        {selected && !search.trim() && locationTypes.has(selected.type) && children.length ? <div className="wiki-children"><h3>Связанные локации</h3><EntityCardGrid entities={children} cardList={false} onSelect={setSelectedId} /></div> : null}
       </main>
       <Timeline worldId={world.id} chronologyName={meta.world.chronologyName} zeroYearName={meta.world.zeroYearName} onSelect={setSelectedId} />
     </div>
@@ -150,14 +153,15 @@ function WorldBrowser({ world, me }: { world: WorldDto; me: UserDto }) {
 const locationTypes = new Set<WorldEntityType>(["territory", "region", "city", "place"]);
 
 /** Постраничный список записей вкладки с серверным поиском и подгрузкой. */
-function EntityCards({ worldId, page, search, onSelect }: { worldId: number; page: Page; search: string; onSelect: (id: number) => void }) {
+function EntityCards({ worldId, page, search, scopeId, onSelect }: { worldId: number; page: Page; search: string; scopeId?: number | null; onSelect: (id: number) => void }) {
   const debouncedSearch = useDebouncedValue(search.trim());
   // На главной без поиска — только территории верхнего уровня; с поиском —
-  // все уровни географии, иначе город/место из ветки не найти.
+  // все уровни географии, иначе город/место из ветки не найти. При открытой
+  // записи поиск ограничен её потомками (цепочка родителей).
   const filter = page === "review"
     ? { reviewStatus: "review" as const, search: debouncedSearch || undefined }
     : page === "home" && debouncedSearch
-      ? { types: ["territory", "region", "city", "place"] as WorldEntityType[], search: debouncedSearch }
+      ? { types: ["territory", "region", "city", "place"] as WorldEntityType[], search: debouncedSearch, locationId: scopeId ?? undefined }
       : { type: PAGE_TYPE[page], search: debouncedSearch || undefined };
   const list = useWorldEntities(worldId, filter, 50, { refetchInterval: 4000 });
 

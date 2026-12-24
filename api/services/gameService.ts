@@ -21,6 +21,8 @@ import type {
   TokenAdjustHpInput,
   TokenDto,
   TokenUpdateInput,
+  ZoneCreateInput,
+  ZoneDto,
 } from "../../contracts/game";
 import { bumpGameRevision, getGameRevision } from "../repositories/meta";
 import { findUserById, toUserDto } from "../repositories/users";
@@ -32,18 +34,22 @@ import {
   deleteCampaignRow,
   deleteTokenRow,
   deleteTokensByBoard,
+  deleteZoneRow,
   findActiveBoard,
   findActiveCampaign,
   findBoardById,
   findCampaignById,
   findTokenById,
+  findZoneById,
   insertBoard,
   insertCampaign,
   insertToken,
+  insertZone,
   listBoards,
   listBoardsByCampaign,
   listCampaigns,
   listTokensByBoard,
+  listZonesByBoard,
   parseInitiative,
   renameBoardRow,
   renameCampaignRow,
@@ -55,6 +61,7 @@ import {
   toBoardDto,
   toCampaignDto,
   toTokenDto,
+  toZoneDto,
   updateTokenRow,
 } from "../repositories/game";
 import { publishGameChanged } from "../realtime/hub";
@@ -269,6 +276,7 @@ export function getGameState(
     activeBoard: active ? toBoardDto(active) : null,
     viewedBoard: viewed ? toBoardDto(viewed) : null,
     tokens: tokenDtos,
+    zones: viewed ? listZonesByBoard(db, viewed.id).map(toZoneDto) : [],
     initiative: viewed ? parseInitiative(viewed.initiative) : [],
   };
 }
@@ -847,6 +855,68 @@ export function setInitiative(
     );
     setBoardInitiative(t, board.id, normalized);
     return { value: normalized, revision: bumpGameRevision(t) };
+  });
+  publishGameChanged(result.revision);
+  return result;
+}
+
+/* ---------------------------------- zones ---------------------------------- */
+
+/**
+ * Drawn AoE zones: any participant may place one (players mark spell areas);
+ * deletion is limited to the creator and the master.
+ */
+export function addZone(
+  db: AppDatabase,
+  user: UserRow,
+  input: ZoneCreateInput,
+): MutationResult<ZoneDto> {
+  const result = db.transaction((tx) => {
+    const t = tx;
+    // Players always draw on the active board; only the master may target
+    // any viewed board via boardId.
+    const board =
+      input.boardId !== undefined && user.gameRole === "master"
+        ? requireBoard(t, input.boardId)
+        : requireActiveBoard(t);
+    const row = insertZone(t, {
+      boardId: board.id,
+      shape: input.shape,
+      x: input.x,
+      y: input.y,
+      angle: input.angle ?? 0,
+      size: input.size ?? 1,
+      length: input.length ?? 1,
+      width: input.width ?? 0.5,
+      color: input.color,
+      opacity: input.opacity,
+      createdBy: user.id,
+    });
+    return { value: toZoneDto(row), revision: bumpGameRevision(t) };
+  });
+  publishGameChanged(result.revision);
+  return result;
+}
+
+export function removeZone(
+  db: AppDatabase,
+  user: UserRow,
+  id: number,
+): MutationResult<{ removedId: number }> {
+  const result = db.transaction((tx) => {
+    const t = tx;
+    const zone = findZoneById(t, id);
+    if (!zone) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Zone not found" });
+    }
+    if (user.gameRole !== "master" && zone.createdBy !== user.id) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Можно удалять только свои зоны",
+      });
+    }
+    deleteZoneRow(t, id);
+    return { value: { removedId: id }, revision: bumpGameRevision(t) };
   });
   publishGameChanged(result.revision);
   return result;

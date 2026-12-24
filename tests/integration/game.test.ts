@@ -1126,3 +1126,49 @@ describe("game.state HTTP compatibility", () => {
     }
   });
 });
+
+describe("zones", () => {
+  it("lets any participant draw a zone and shows it in the snapshot", async () => {
+    const board = await createBoard();
+    const pc = await playerCaller();
+    const { zone } = await pc.zones.add({
+      shape: "cone", x: 3, y: 4, angle: 0.5, length: 6, color: "#3366FF", opacity: 0.4,
+    });
+    expect(zone.boardId).toBe(board.board.id);
+    expect(zone.createdBy).toBe(player.id);
+
+    const state = await pc.game.state();
+    expect(state.zones).toHaveLength(1);
+    expect(state.zones[0]).toMatchObject({ shape: "cone", x: 3, y: 4, length: 6, color: "#3366FF" });
+  });
+
+  it("restricts removal to the creator and the master", async () => {
+    await createBoard();
+    const dm = await masterCaller();
+    const pc = await playerCaller();
+    const { zone: masterZone } = await dm.zones.add({ shape: "square", x: 1, y: 1, size: 2, color: "#EB5A3C", opacity: 0.35 });
+    const { zone: playerZone } = await pc.zones.add({ shape: "circle", x: 5, y: 5, size: 3, color: "#33CC66", opacity: 0.5 });
+
+    // Чужая зона игроку не удаляется.
+    await expectTrpcError(pc.zones.remove({ id: masterZone.id }), "FORBIDDEN");
+    // Своя — удаляется.
+    await pc.zones.remove({ id: playerZone.id });
+    // Мастер удаляет любую.
+    await dm.zones.remove({ id: masterZone.id });
+    expect((await dm.game.state()).zones).toEqual([]);
+    await expectTrpcError(dm.zones.remove({ id: masterZone.id }), "NOT_FOUND");
+  });
+
+  it("cascades zone removal with the board", async () => {
+    const dm = await masterCaller();
+    const board = await createBoard("Doomed");
+    await dm.zones.add({ shape: "wall", x: 0, y: 0, length: 8, width: 0.5, color: "#AAAAAA", opacity: 0.6, boardId: board.board.id });
+    expect((await dm.game.state()).zones).toHaveLength(1);
+
+    await dm.boards.remove({ id: board.board.id });
+    // Поле удалено вместе с зонами; снимок переключается на пустое состояние.
+    const state = await dm.game.state();
+    expect(state.viewedBoard).toBeNull();
+    expect(state.zones).toEqual([]);
+  });
+});

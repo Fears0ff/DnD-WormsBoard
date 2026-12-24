@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { BookOpen, EyeOff, Map as MapIcon, Minus, Pencil, Plus, X } from "lucide-react";
+import { BookOpen, EyeOff, Map as MapIcon, Minus, Pencil, Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, gameStateKey, invalidateGameState, trpcErrorCode, trpcErrorMessage } from "@/lib/api";
 import { queryClient } from "@/providers/trpc";
@@ -14,7 +14,9 @@ import {
 } from "@/lib/pendingMoves";
 import { useGameSync } from "@/hooks/useGameSync";
 import { tokenStackRoots } from "@/lib/geometry";
-import { BoardCanvas } from "@/components/board/BoardCanvas";
+import { ZONE_SHAPE_LABELS } from "@/lib/zones";
+import { BoardCanvas, type ZoneToolDraft } from "@/components/board/BoardCanvas";
+import { ZoneToolPanel } from "./ZoneToolPanel";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { FullScreenError, FullScreenLoader } from "./FullScreenState";
@@ -28,6 +30,16 @@ import { CompendiumDialog } from "@/components/compendium/CompendiumDialog";
 
 const EMPTY_STACK: TokenDto[] = [];
 
+/** Черновик инструмента зоны по умолчанию: квадрат 2×2 клетки. */
+const DEFAULT_ZONE_DRAFT: ZoneToolDraft = {
+  shape: "square",
+  size: 2,
+  length: 6,
+  width: 0.5,
+  color: "#EB5A3C",
+  opacity: 0.35,
+};
+
 export function Game() {
   const navigate = useNavigate();
   const [viewCampaignId, setViewCampaignId] = useState<number | undefined>(undefined);
@@ -38,6 +50,8 @@ export function Game() {
 
   const [gridOn, setGridOn] = useState(true);
   const [selectedTokenId, setSelectedTokenId] = useState<number | null>(null);
+  const [selectedZoneId, setSelectedZoneId] = useState<number | null>(null);
+  const [zoneTool, setZoneTool] = useState<ZoneToolDraft | null>(null);
   const [pendingMoves, setPendingMoves] = useState<PendingMoves>(EMPTY_PENDING_MOVES);
   const [tokenDialog, setTokenDialog] = useState<TokenDialogState>(null);
   const [initiativeOpen, setInitiativeOpen] = useState(false);
@@ -49,6 +63,8 @@ export function Game() {
   const moveMutation = api.tokens.move.useMutation();
   const updateMutation = api.tokens.update.useMutation();
   const adjustHpMutation = api.tokens.adjustHp.useMutation();
+  const addZoneMutation = api.zones.add.useMutation();
+  const removeZoneMutation = api.zones.remove.useMutation();
   const createBoardMutation = api.boards.create.useMutation();
   const characterCardsQuery = api.compendium.list.useQuery(
     { type: "character", page: 1, limit: 200 },
@@ -82,6 +98,8 @@ export function Game() {
   if (previousBoardId !== board?.id) {
     setPreviousBoardId(board?.id);
     setSelectedTokenId(null);
+    setSelectedZoneId(null);
+    setZoneTool(null);
     setPendingMoves(EMPTY_PENDING_MOVES);
     setTokenDialog(null);
   }
@@ -152,6 +170,41 @@ export function Game() {
     }
   };
 
+  /** Размещение зоны завершено на canvas: черновик инструмента + якорь/угол. */
+  const handleZonePlace = (placement: { x: number; y: number; angle: number }) => {
+    if (!board || !zoneTool) return;
+    addZoneMutation.mutate(
+      { boardId: board.id, ...zoneTool, ...placement },
+      {
+        onSuccess: () => invalidateGameState(),
+        onError: (error) => toast.error(trpcErrorMessage(error, "Не удалось разместить зону")),
+      },
+    );
+  };
+
+  const removeZone = (id: number) => {
+    removeZoneMutation.mutate(
+      { id },
+      {
+        onSuccess: () => {
+          setSelectedZoneId(null);
+          invalidateGameState();
+        },
+        onError: (error) => toast.error(trpcErrorMessage(error, "Не удалось удалить зону")),
+      },
+    );
+  };
+
+  /** Выбор зоны и токена взаимоисключающие. */
+  const selectZone = (id: number | null) => {
+    setSelectedZoneId(id);
+    if (id !== null) setSelectedTokenId(null);
+  };
+  const selectToken = (id: number | null) => {
+    setSelectedTokenId(id);
+    if (id !== null) setSelectedZoneId(null);
+  };
+
   const adjustHp = (token: TokenDto, delta: number) => {
     if (!isMaster || !board || token.hp === null) return;
     adjustHpMutation.mutate(
@@ -179,6 +232,9 @@ export function Game() {
   const selectedToken = selectedTokenId !== null
     ? displayTokens.find((token) => token.id === selectedTokenId) ?? null
     : null;
+  const selectedZone = selectedZoneId !== null
+    ? data.zones.find((zone) => zone.id === selectedZoneId) ?? null
+    : null;
   const selectedHpVisible = selectedToken !== null
     && selectedToken.hp !== null
     && selectedToken.maxHp !== null;
@@ -203,6 +259,8 @@ export function Game() {
         onGridChange={setGridOn}
         wsStatus={wsStatus}
         onAddToken={() => setTokenDialog({ mode: "add" })}
+        zoneToolActive={zoneTool !== null}
+        onToggleZoneTool={() => setZoneTool(zoneTool ? null : DEFAULT_ZONE_DRAFT)}
         onOpenInitiative={() => setInitiativeOpen(true)}
         onOpenUsers={() => setUsersOpen(true)}
         onOpenCompendium={() => setCompendiumOpen(true)}
@@ -243,14 +301,20 @@ export function Game() {
             <BoardCanvas
               board={board}
               tokens={orderedTokens}
+              zones={data.zones}
               meId={data.me.id}
               isMaster={!!isMaster}
               showGrid={gridOn}
               selectedTokenId={selectedTokenId}
+              selectedZoneId={selectedZoneId}
+              zoneTool={zoneTool}
               pendingTokenIds={pendingTokenIds}
-              onSelectToken={setSelectedTokenId}
+              onSelectToken={selectToken}
+              onSelectZone={selectZone}
               onTokenDrop={handleTokenDrop}
               onEditToken={(token) => setTokenDialog({ mode: "edit", token })}
+              onZonePlace={handleZonePlace}
+              onZoneToolEnd={() => setZoneTool(null)}
             />
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
@@ -303,6 +367,46 @@ export function Game() {
             </div>
           )}
 
+          {board && zoneTool ? (
+            <div className="absolute right-3 top-3">
+              <ZoneToolPanel draft={zoneTool} onChange={setZoneTool} onClose={() => setZoneTool(null)} />
+            </div>
+          ) : null}
+
+          {board && selectedZone && !selectedToken ? (
+            <div data-testid="zone-inspector" className="absolute bottom-3 left-3">
+              <div className="panel flex items-center gap-3 px-3 py-2 shadow-sm">
+                <div className="min-w-0">
+                  <span className="text-xs font-medium">Зона: {ZONE_SHAPE_LABELS[selectedZone.shape]}</span>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    ({selectedZone.x.toFixed(1)}; {selectedZone.y.toFixed(1)})
+                    {selectedZone.createdBy === data.me.id ? " · ваша" : ""}
+                  </p>
+                </div>
+                {isMaster || selectedZone.createdBy === data.me.id ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="ui-hover h-7 gap-1 text-[11px]"
+                    disabled={removeZoneMutation.isPending}
+                    onClick={() => removeZone(selectedZone.id)}
+                  >
+                    <Trash2 className="size-3" /> Удалить
+                  </Button>
+                ) : null}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="ui-hover h-7 w-7 p-0"
+                  onClick={() => setSelectedZoneId(null)}
+                  aria-label="Закрыть"
+                >
+                  <X className="size-3.5" />
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
           {board && selectedToken ? (
             <div className="absolute bottom-3 left-3 flex max-w-[calc(100%-1.5rem)] flex-col items-start gap-2">
               {/* Стопка наслоённых токенов: верхний первый. Выбор элемента
@@ -317,7 +421,7 @@ export function Game() {
                       <button
                         key={token.id}
                         type="button"
-                        onClick={() => setSelectedTokenId(token.id)}
+                        onClick={() => selectToken(token.id)}
                         className={`ui-hover flex items-center gap-2 rounded px-1.5 py-1 text-left text-[11px] ${
                           token.id === selectedToken.id ? "bg-secondary" : ""
                         }`}

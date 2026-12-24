@@ -2,14 +2,16 @@ import { asc, count, eq } from "drizzle-orm";
 import type { DbHandle } from "../../db/connection";
 import {
   boards,
+  boardZones,
   campaigns,
   tokens,
   type BoardRow,
+  type BoardZoneRow,
   type CampaignRow,
   type TokenRow,
 } from "../../db/schema";
 import type { InitiativeEntry } from "../../contracts/game";
-import type { BoardDto, CampaignDto, TokenDto } from "../../contracts/game";
+import type { BoardDto, CampaignDto, TokenDto, ZoneDto } from "../../contracts/game";
 
 type Db = DbHandle;
 
@@ -288,4 +290,52 @@ export function deleteTokenRow(db: Db, id: number): void {
 
 export function deleteTokensByBoard(db: Db, boardId: number): void {
   db.delete(tokens).where(eq(tokens.boardId, boardId)).run();
+}
+
+/* ---------------------------------- zones ---------------------------------- */
+
+export function toZoneDto(row: BoardZoneRow): ZoneDto {
+  return {
+    id: row.id,
+    boardId: row.boardId,
+    shape: row.shape,
+    x: row.x,
+    y: row.y,
+    angle: row.angle,
+    size: row.size,
+    length: row.length,
+    width: row.width,
+    color: row.color,
+    opacity: row.opacity,
+    createdBy: row.createdBy,
+  };
+}
+
+export function listZonesByBoard(db: Db, boardId: number): BoardZoneRow[] {
+  return db
+    .select()
+    .from(boardZones)
+    .where(eq(boardZones.boardId, boardId))
+    .orderBy(asc(boardZones.id))
+    .all();
+}
+
+export function findZoneById(db: Db, id: number): BoardZoneRow | undefined {
+  return db.select().from(boardZones).where(eq(boardZones.id, id)).get();
+}
+
+export function insertZone(
+  db: Db,
+  values: Omit<typeof boardZones.$inferInsert, "id" | "createdAt" | "updatedAt">,
+): BoardZoneRow {
+  const now = Date.now();
+  return db
+    .insert(boardZones)
+    .values({ ...values, createdAt: now, updatedAt: now })
+    .returning()
+    .get();
+}
+
+export function deleteZoneRow(db: Db, id: number): void {
+  db.delete(boardZones).where(eq(boardZones.id, id)).run();
 }

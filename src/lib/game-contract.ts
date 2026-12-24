@@ -15,6 +15,9 @@ export type {
   TokenKind,
   TokenUpdateInput,
   UserDto,
+  ZoneCreateInput,
+  ZoneDto,
+  ZoneShape,
 } from "@contracts/types";
 
 export const TOKEN_KIND_LABELS: Record<TokenKind, string> = {

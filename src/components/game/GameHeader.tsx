@@ -10,6 +10,7 @@ import {
   Map as MapIcon,
   Pencil,
   Plus,
+  Shapes,
   Trash2,
   Users as UsersIcon,
   Wifi,
@@ -588,6 +589,8 @@ export interface GameHeaderProps {
   onGridChange: (value: boolean) => void;
   wsStatus: RealtimeStatus;
   onAddToken: () => void;
+  zoneToolActive: boolean;
+  onToggleZoneTool: () => void;
   onOpenInitiative: () => void;
   onOpenUsers: () => void;
   onOpenCompendium: () => void;
@@ -611,6 +614,8 @@ export function GameHeader({
   onGridChange,
   wsStatus,
   onAddToken,
+  zoneToolActive,
+  onToggleZoneTool,
   onOpenInitiative,
   onOpenUsers,
   onOpenCompendium,
@@ -681,6 +686,19 @@ export function GameHeader({
             <span className="hidden sm:inline">Токен</span>
           </Button>
         ) : null}
+
+        <Button
+          variant={zoneToolActive ? "secondary" : "outline"}
+          size="sm"
+          className="ui-hover h-8 gap-1.5 text-xs"
+          onClick={onToggleZoneTool}
+          disabled={!viewedBoard}
+          title="Нарисовать зону на поле"
+          aria-pressed={zoneToolActive}
+        >
+          <Shapes className="size-3.5" />
+          <span className="hidden sm:inline">Зона</span>
+        </Button>
 
         <Button
           variant="outline"

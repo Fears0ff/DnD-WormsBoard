@@ -284,6 +284,44 @@ export const tokens = sqliteTable(
   ],
 );
 
+/**
+ * Drawn AoE zones (square/circle/line/cone/wall). Coordinates are in grid
+ * cells and fractional: snapping to intersections happens client-side, free
+ * placement is stored as-is.
+ */
+export const boardZones = sqliteTable(
+  "board_zones",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    boardId: integer("board_id")
+      .notNull()
+      .references(() => boards.id, { onDelete: "cascade" }),
+    shape: text("shape", { enum: ["square", "circle", "line", "cone", "wall"] }).notNull(),
+    x: real("x").notNull(),
+    y: real("y").notNull(),
+    /** Direction for line/cone/wall, radians. */
+    angle: real("angle").notNull().default(0),
+    /** Square side / circle radius, in cells. */
+    size: real("size").notNull().default(1),
+    /** Line/cone/wall length, in cells. */
+    length: real("length").notNull().default(1),
+    /** Wall thickness, in cells. */
+    width: real("width").notNull().default(0.5),
+    color: text("color").notNull().default("#EB5A3C"),
+    opacity: real("opacity").notNull().default(0.35),
+    createdBy: integer("created_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("board_zones_board_idx").on(t.boardId),
+    check("board_zones_opacity", sql`${t.opacity} >= 0 AND ${t.opacity} <= 1`),
+    check("board_zones_dims", sql`${t.size} > 0 AND ${t.length} > 0 AND ${t.width} > 0`),
+  ],
+);
+
 export const notes = sqliteTable(
   "notes",
   {
@@ -433,6 +471,7 @@ export type InviteRow = typeof invites.$inferSelect;
 export type CampaignRow = typeof campaigns.$inferSelect;
 export type BoardRow = typeof boards.$inferSelect;
 export type TokenRow = typeof tokens.$inferSelect;
+export type BoardZoneRow = typeof boardZones.$inferSelect;
 export type AppMetaRow = typeof appMeta.$inferSelect;
 export type CharacterRow = typeof characters.$inferSelect;
 export type CompendiumItemRow = typeof compendiumItems.$inferSelect;

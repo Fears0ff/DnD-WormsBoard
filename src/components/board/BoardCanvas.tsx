@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { BoardDto, TokenDto, TokenKind } from "@/lib/game-contract";
+import type { BoardDto, TokenDto, TokenKind, ZoneDto, ZoneShape } from "@/lib/game-contract";
 import { boardImageUrl } from "@/lib/media";
 import {
   cellAtWorld,
@@ -13,21 +13,41 @@ import {
   zoomAt,
   type ViewState,
 } from "@/lib/geometry";
+import { hitTestZones, snapToGridIntersection, snapZoneAngle } from "@/lib/zones";
+
+/** Параметры зоны, которую размещают на поле (панель инструмента в Game). */
+export interface ZoneToolDraft {
+  shape: ZoneShape;
+  size: number;
+  length: number;
+  width: number;
+  color: string;
+  opacity: number;
+}
 
 export interface BoardCanvasProps {
   board: BoardDto;
   tokens: TokenDto[];
+  zones: ZoneDto[];
   meId: number;
   isMaster: boolean;
   showGrid: boolean;
   selectedTokenId: number | null;
+  selectedZoneId: number | null;
+  /** активный инструмент зоны; null — обычный режим */
+  zoneTool: ZoneToolDraft | null;
   /** токен, для которого сейчас идёт pending-мутация перемещения */
   pendingTokenIds?: ReadonlySet<number>;
   onSelectToken: (id: number | null) => void;
+  onSelectZone: (id: number | null) => void;
   /** drag завершён: итоговая клетка (отличается от исходной) */
   onTokenDrop: (token: TokenDto, cellX: number, cellY: number) => void;
   /** dblclick по токену (мастер) — открыть редактор */
   onEditToken: (token: TokenDto) => void;
+  /** размещение зоны завершено: якорь и направление в клетках */
+  onZonePlace: (placement: { x: number; y: number; angle: number }) => void;
+  /** Escape в режиме размещения — выключить инструмент */
+  onZoneToolEnd: () => void;
 }
 
 const TOKEN_COLORS: Record<TokenKind, { fill: string; ring: string; text: string }> = {
@@ -41,6 +61,85 @@ function hexToRgba(hex: string, alpha: number): string {
   const m = /^#([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})$/.exec(hex);
   if (!m) return `rgba(235,245,228,${alpha})`;
   return `rgba(${parseInt(m[1], 16)},${parseInt(m[2], 16)},${parseInt(m[3], 16)},${alpha})`;
+}
+
+interface ZoneGeometry {
+  shape: ZoneShape;
+  x: number;
+  y: number;
+  angle: number;
+  size: number;
+  length: number;
+  width: number;
+}
+
+/**
+ * Контур зоны в мировых координатах (вход — клетки). Линия — полоса
+ * толщиной 0.3 клетки; конус — треугольник с шириной, равной дистанции
+ * от вершины («пятая редакция»).
+ */
+function traceZonePath(ctx: CanvasRenderingContext2D, zone: ZoneGeometry, cell: number): void {
+  ctx.beginPath();
+  switch (zone.shape) {
+    case "square":
+      ctx.rect(zone.x * cell, zone.y * cell, zone.size * cell, zone.size * cell);
+      break;
+    case "circle":
+      ctx.arc(zone.x * cell, zone.y * cell, zone.size * cell, 0, Math.PI * 2);
+      break;
+    case "line":
+      ctx.save();
+      ctx.translate(zone.x * cell, zone.y * cell);
+      ctx.rotate(zone.angle);
+      ctx.rect(0, -0.15 * cell, zone.length * cell, 0.3 * cell);
+      ctx.restore();
+      break;
+    case "wall":
+      ctx.save();
+      ctx.translate(zone.x * cell, zone.y * cell);
+      ctx.rotate(zone.angle);
+      ctx.rect(0, (-zone.width / 2) * cell, zone.length * cell, zone.width * cell);
+      ctx.restore();
+      break;
+    case "cone": {
+      ctx.save();
+      ctx.translate(zone.x * cell, zone.y * cell);
+      ctx.rotate(zone.angle);
+      const end = zone.length * cell;
+      ctx.moveTo(0, 0);
+      ctx.lineTo(end, -end / 2);
+      ctx.lineTo(end, end / 2);
+      ctx.closePath();
+      ctx.restore();
+      break;
+    }
+  }
+}
+
+function drawZone(
+  ctx: CanvasRenderingContext2D,
+  zone: ZoneGeometry & { color: string; opacity: number },
+  cell: number,
+  scale: number,
+  selected: boolean,
+  ghost: boolean,
+): void {
+  traceZonePath(ctx, zone, cell);
+  ctx.fillStyle = hexToRgba(zone.color, ghost ? zone.opacity * 0.6 : zone.opacity);
+  ctx.fill();
+  ctx.strokeStyle = hexToRgba(zone.color, Math.min(1, zone.opacity + 0.45));
+  ctx.lineWidth = 1.5 / scale;
+  if (ghost) ctx.setLineDash([6 / scale, 4 / scale]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (selected) {
+    traceZonePath(ctx, zone, cell);
+    ctx.strokeStyle = "rgba(226,236,221,0.9)";
+    ctx.lineWidth = 1 / scale;
+    ctx.setLineDash([4 / scale, 3 / scale]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
 }
 
 function mulberry32(seed: number): () => number {
@@ -230,6 +329,9 @@ export function BoardCanvas(props: BoardCanvasProps) {
   const rafRef = useRef(0);
   const dragRef = useRef<DragState | null>(null);
   const panRef = useRef<PanState | null>(null);
+  // Размещение зоны: якорь (первый клик) и текущая «примагниченная» точка.
+  const zoneOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const zoneCursorRef = useRef<{ x: number; y: number } | null>(null);
   const spaceRef = useRef(false);
   const panningRef = useRef(false);
   const bgRef = useRef<{ boardId: number; tile: HTMLCanvasElement } | null>(null);
@@ -346,6 +448,38 @@ export function BoardCanvas(props: BoardCanvasProps) {
       ctx.strokeStyle = "rgba(195,216,189,0.22)";
       ctx.lineWidth = 1.5 / view.scale;
       ctx.strokeRect(0, 0, boardW, boardH);
+
+      // зоны поверх сетки, под токенами
+      for (const zone of p.zones) {
+        drawZone(ctx, zone, cell, view.scale, p.selectedZoneId === zone.id, false);
+      }
+
+      // призрак размещаемой зоны: квадрат/сфера — по курсору, направленные
+      // формы — от якоря к курсору; до первого клика — маркер точки якоря.
+      const zoneTool = p.zoneTool;
+      const zoneCursor = zoneCursorRef.current;
+      if (zoneTool && zoneCursor) {
+        const zoneOrigin = zoneOriginRef.current;
+        if (zoneTool.shape === "square" || zoneTool.shape === "circle") {
+          drawZone(
+            ctx,
+            { ...zoneTool, x: zoneCursor.x, y: zoneCursor.y, angle: 0 },
+            cell, view.scale, false, true,
+          );
+        } else if (zoneOrigin) {
+          const angle = snapZoneAngle(Math.atan2(zoneCursor.y - zoneOrigin.y, zoneCursor.x - zoneOrigin.x));
+          drawZone(
+            ctx,
+            { ...zoneTool, x: zoneOrigin.x, y: zoneOrigin.y, angle },
+            cell, view.scale, false, true,
+          );
+        } else {
+          ctx.beginPath();
+          ctx.arc(zoneCursor.x * cell, zoneCursor.y * cell, 5 / view.scale, 0, Math.PI * 2);
+          ctx.fillStyle = hexToRgba(zoneTool.color, 0.9);
+          ctx.fill();
+        }
+      }
 
       // подсветка целевой клетки при drag
       const drag = dragRef.current;
@@ -524,13 +658,23 @@ export function BoardCanvas(props: BoardCanvasProps) {
     markDirty();
   }, [
     props.tokens,
+    props.zones,
     props.board,
     props.showGrid,
     props.selectedTokenId,
+    props.selectedZoneId,
+    props.zoneTool,
     props.pendingTokenIds,
     props.meId,
     props.isMaster,
   ]);
+
+  // Смена/выключение инструмента сбрасывает незавершённое размещение.
+  useEffect(() => {
+    zoneOriginRef.current = null;
+    zoneCursorRef.current = null;
+    markDirty();
+  }, [props.zoneTool]);
 
   // Смена поля или его геометрии требует нового fit.
   useEffect(() => {
@@ -562,6 +706,13 @@ export function BoardCanvas(props: BoardCanvasProps) {
           cancelPointer(dragRef.current.pointerId);
         } else if (panRef.current) {
           cancelPointer(panRef.current.pointerId);
+        } else if (zoneOriginRef.current) {
+          zoneOriginRef.current = null;
+          markDirty();
+        } else if (propsRef.current.zoneTool) {
+          propsRef.current.onZoneToolEnd();
+        } else if (propsRef.current.selectedZoneId !== null) {
+          propsRef.current.onSelectZone(null);
         } else if (propsRef.current.selectedTokenId !== null) {
           propsRef.current.onSelectToken(null);
         }
@@ -631,6 +782,24 @@ export function BoardCanvas(props: BoardCanvasProps) {
     }
     if (e.button !== 0) return;
 
+    // Режим размещения зоны: клик ставит зону вместо перетаскивания токенов.
+    if (p.zoneTool) {
+      const cursor = zoneCursorRef.current;
+      if (!cursor) return;
+      if (p.zoneTool.shape === "square" || p.zoneTool.shape === "circle") {
+        p.onZonePlace({ x: cursor.x, y: cursor.y, angle: 0 });
+      } else if (!zoneOriginRef.current) {
+        zoneOriginRef.current = cursor;
+      } else {
+        const origin = zoneOriginRef.current;
+        zoneOriginRef.current = null;
+        const angle = snapZoneAngle(Math.atan2(cursor.y - origin.y, cursor.x - origin.x));
+        p.onZonePlace({ x: origin.x, y: origin.y, angle });
+      }
+      markDirty();
+      return;
+    }
+
     const world = screenToWorld(view, x, y);
     const hitIds = hitTestTokens(p.tokens, p.board.cellSize, world.x, world.y);
     if (hitIds.length > 0) {
@@ -674,6 +843,20 @@ export function BoardCanvas(props: BoardCanvasProps) {
       return;
     }
 
+    // Курсор размещения зоны: «примагниченная» точка в клетках, в пределах поля.
+    if (p.zoneTool) {
+      const { x, y } = toLocal(e);
+      const world = screenToWorld(view, x, y);
+      const cell = p.board.cellSize;
+      const snapped = snapToGridIntersection(world.x / cell, world.y / cell);
+      zoneCursorRef.current = {
+        x: Math.max(0, Math.min(p.board.gridWidth, snapped.x)),
+        y: Math.max(0, Math.min(p.board.gridHeight, snapped.y)),
+      };
+      markDirty();
+      return;
+    }
+
     const drag = dragRef.current;
     if (drag && drag.pointerId === e.pointerId) {
       const dist = Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY);
@@ -705,7 +888,13 @@ export function BoardCanvas(props: BoardCanvasProps) {
     const { x, y } = toLocal(e);
     const world = screenToWorld(view, x, y);
     const hitIds = hitTestTokens(p.tokens, p.board.cellSize, world.x, world.y);
-    if (hitIds.length === 0) return;
+    if (hitIds.length === 0) {
+      // Под токенами: выбор зоны; пустой клик снимает выбор зоны.
+      const zoneId = hitTestZones(p.zones, world.x / p.board.cellSize, world.y / p.board.cellSize);
+      p.onSelectZone(zoneId === p.selectedZoneId ? null : zoneId);
+      return;
+    }
+    p.onSelectZone(null);
     const selectedId = p.selectedTokenId;
     if (hitIds.length > 1) {
       // Стопка: следующий за выбранным; без выбора — верхний.
@@ -781,6 +970,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
         aria-label="Игровое поле"
         data-testid="board-canvas"
         className="block h-full w-full cursor-grab touch-none active:cursor-grabbing"
+        style={props.zoneTool ? { cursor: "crosshair" } : undefined}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}

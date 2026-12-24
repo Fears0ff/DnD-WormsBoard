@@ -8,6 +8,7 @@ import {
   gameRouter,
   initiativeRouter,
   tokensRouter,
+  zonesRouter,
 } from "./routers/game";
 import { charactersRouter } from "./routers/characters";
 import { notesRouter } from "./routers/notes";
@@ -24,6 +25,7 @@ export const appRouter = createRouter({
   boards: boardsRouter,
   campaigns: campaignsRouter,
   tokens: tokensRouter,
+  zones: zonesRouter,
   initiative: initiativeRouter,
   characters: charactersRouter,
   notes: notesRouter,

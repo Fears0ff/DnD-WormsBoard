@@ -190,6 +190,51 @@ export interface TokenDto {
   imageKey: string | null;
 }
 
+/* ---------------------------------- zones ---------------------------------- */
+
+export const zoneShapeSchema = z.enum(["square", "circle", "line", "cone", "wall"]);
+export type ZoneShape = z.infer<typeof zoneShapeSchema>;
+
+/** Zone coordinates are in grid cells and fractional (free placement). */
+const zoneCoordSchema = z.number().min(-1000).max(100_000);
+const zoneDimSchema = z.number().min(0.05).max(500);
+
+export const zoneCreateInputSchema = z.object({
+  shape: zoneShapeSchema,
+  x: zoneCoordSchema,
+  y: zoneCoordSchema,
+  /** Direction for line/cone/wall, radians. */
+  angle: z.number().min(-Math.PI * 4).max(Math.PI * 4).optional(),
+  /** Square side / circle radius, in cells. */
+  size: zoneDimSchema.optional(),
+  /** Line/cone/wall length, in cells. */
+  length: zoneDimSchema.optional(),
+  /** Wall thickness, in cells. */
+  width: zoneDimSchema.optional(),
+  color: gridColorSchema,
+  opacity: z.number().min(0.05).max(1),
+  /** Master may target any board; without boardId the active board is used. */
+  boardId: idSchema.optional(),
+});
+export type ZoneCreateInput = z.infer<typeof zoneCreateInputSchema>;
+
+export const zoneIdInputSchema = z.object({ id: idSchema });
+
+export interface ZoneDto {
+  id: number;
+  boardId: number;
+  shape: ZoneShape;
+  x: number;
+  y: number;
+  angle: number;
+  size: number;
+  length: number;
+  width: number;
+  color: string;
+  opacity: number;
+  createdBy: number | null;
+}
+
 /* -------------------------------- initiative ------------------------------- */
 
 export const initiativeEntrySchema = z.object({
@@ -242,6 +287,8 @@ export interface GameStateDto {
   viewedBoard: BoardDto | null;
   /** Tokens of the viewed board (empty when there is none). */
   tokens: TokenDto[];
+  /** Drawn zones of the viewed board (empty when there is none). */
+  zones: ZoneDto[];
   /** Initiative of the viewed board (empty when there is none). */
   initiative: InitiativeEntry[];
 }
