@@ -6,6 +6,7 @@ import { trpcErrorMessage } from "@/lib/api";
 import type { WorldDto, WorldEntityReferenceDto, WorldPermissionDto } from "@contracts/worlds";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -49,6 +50,10 @@ export function WorldPermissionsDialog({ open, onOpenChange, world, permissions 
     return parts.join(" / ");
   };
   const sortedScopes = [...scopes].sort((a, b) => scopePath(a).localeCompare(scopePath(b), "ru"));
+  const scopeOptions: ComboboxOption[] = [
+    { value: "world", label: "Весь мир" },
+    ...sortedScopes.map((entity) => ({ value: String(entity.id), label: scopePath(entity) })),
+  ];
   const scopeName = (id: number | null) => {
     if (id === null) return "Весь мир";
     const entity = scopeById.get(id);
@@ -58,7 +63,7 @@ export function WorldPermissionsDialog({ open, onOpenChange, world, permissions 
     <DialogHeader><DialogTitle className="flex items-center gap-2 text-sm"><Shield className="size-4 text-primary" /> Права в мире «{world.name}»</DialogTitle><DialogDescription className="text-xs">Права на ветку автоматически распространяются на все дочерние записи.</DialogDescription></DialogHeader>
     <div className="grid gap-3 sm:grid-cols-2">
       <div className="space-y-1.5"><Label className="text-xs">Аккаунт</Label><Select value={userId} onValueChange={setUserId}><SelectTrigger className="w-full"><SelectValue placeholder="Выберите пользователя" /></SelectTrigger><SelectContent>{users.map((user) => <SelectItem key={user.id} value={String(user.id)}>{user.displayName || user.login}</SelectItem>)}</SelectContent></Select></div>
-      <div className="space-y-1.5"><Label className="text-xs">Область прав</Label><Select value={scope} onValueChange={setScope}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="world">Весь мир</SelectItem>{sortedScopes.map((entity) => <SelectItem key={entity.id} value={String(entity.id)}>{scopePath(entity)}</SelectItem>)}</SelectContent></Select></div>
+      <div className="space-y-1.5"><Label className="text-xs">Область прав</Label><Combobox value={scope} onChange={setScope} options={scopeOptions} placeholder="Выберите область" /></div>
     </div>
     <div className="flex gap-5"><label className="flex cursor-pointer items-center gap-2 text-xs"><Checkbox checked={canAdd} onCheckedChange={(value) => setCanAdd(value === true)} /> Добавление</label><label className="flex cursor-pointer items-center gap-2 text-xs"><Checkbox checked={canEdit} onCheckedChange={(value) => setCanEdit(value === true)} /> Редактирование и удаление</label></div>
     <Button size="sm" disabled={!userId || (!canAdd && !canEdit) || setPermission.isPending} onClick={() => setPermission.mutate({ worldId: world.id, userId: Number(userId), entityId: scope === "world" ? null : Number(scope), canAdd, canEdit }, { onSuccess: () => { invalidateWorlds(); toast.success("Права сохранены"); }, onError: (error) => toast.error(trpcErrorMessage(error, "Не удалось сохранить права")) })}>Выдать права</Button>
