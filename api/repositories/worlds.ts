@@ -160,11 +160,11 @@ export function listWorldEntityPage(db: DbHandle, filter: WorldEntityPageFilter)
 export function listWorldEntityOptions(
   db: DbHandle,
   filter: { worldId: number; types: WorldEntityType[]; reviewStatus?: WorldReviewStatus; visibility?: SQL },
-): Array<Pick<WorldEntityRow, "id" | "name" | "type">> {
+): Array<Pick<WorldEntityRow, "id" | "name" | "type" | "parentId">> {
   const conditions: SQL[] = [eq(worldEntities.worldId, filter.worldId), inArray(worldEntities.type, filter.types)];
   if (filter.reviewStatus !== undefined) conditions.push(eq(worldEntities.reviewStatus, filter.reviewStatus));
   if (filter.visibility) conditions.push(filter.visibility);
-  return db.select({ id: worldEntities.id, name: worldEntities.name, type: worldEntities.type })
+  return db.select({ id: worldEntities.id, name: worldEntities.name, type: worldEntities.type, parentId: worldEntities.parentId })
     .from(worldEntities).where(and(...conditions))
     .orderBy(asc(worldEntities.name), asc(worldEntities.id)).all();
 }

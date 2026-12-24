@@ -30,8 +30,9 @@ import {
 } from "@/components/ui/table";
 
 function inviteStatus(invite: InviteDto): { label: string; active: boolean } {
-  if (invite.revoked) return { label: "Отозван", active: false };
+  // Исчерпанный код отзывается автоматически — показываем причину, а не «Отозван».
   if (invite.uses >= invite.maxUses) return { label: "Использован", active: false };
+  if (invite.revoked) return { label: "Отозван", active: false };
   if (invite.expiresAt && new Date(invite.expiresAt).getTime() <= Date.now()) {
     return { label: "Истёк", active: false };
   }
@@ -132,11 +133,13 @@ export function UsersDialog({
     );
   };
 
-  const copyCode = (code: string) => {
+  const inviteLink = (code: string) => `${window.location.origin}/invite/${code}`;
+
+  const copyLink = (code: string) => {
     void navigator.clipboard
-      .writeText(code)
-      .then(() => toast.success(`Код ${code} скопирован`))
-      .catch(() => toast.error("Не удалось скопировать код"));
+      .writeText(inviteLink(code))
+      .then(() => toast.success("Ссылка-приглашение скопирована"))
+      .catch(() => toast.error("Не удалось скопировать ссылку"));
   };
 
   const users = usersQuery.data ?? [];
@@ -252,12 +255,12 @@ export function UsersDialog({
               disabled={createInviteMutation.isPending}
               onClick={createInvite}
             >
-              Создать код
+              Создать ссылку
             </Button>
           </div>
           <p className="text-[11px] leading-relaxed text-muted-foreground">
-            Регистрация новых игроков — только по коду приглашения. Код
-            одноразовый; отозванный или использованный код не сработает.
+            Регистрация новых игроков — только по ссылке-приглашению. Ссылка
+            одноразовая: использованная отзывается автоматически.
           </p>
 
           {invitesQuery.isLoading ? (
@@ -283,11 +286,11 @@ export function UsersDialog({
                       <button
                         type="button"
                         className="ui-hover font-mono text-xs text-primary underline-offset-2 hover:underline"
-                        title="Скопировать код"
-                        onClick={() => copyCode(invite.code)}
+                        title="Скопировать ссылку"
+                        onClick={() => copyLink(invite.code)}
                       >
                         <Copy className="mr-1 inline size-3" />
-                        {invite.code}
+                        /invite/{invite.code}
                       </button>
                       <p className="text-[10px] text-muted-foreground">
                         {invite.uses}/{invite.maxUses} исп. · до {formatDate(invite.expiresAt)}

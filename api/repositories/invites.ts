@@ -79,6 +79,8 @@ export function consumeInvite(db: Db, code: string): InviteRow | undefined {
     .set({
       uses: sql`${invites.uses} + 1`,
       lastUsedAt: now,
+      // Исчерпанный код отзывается автоматически тем же атомарным UPDATE.
+      revoked: sql`CASE WHEN ${invites.uses} + 1 >= ${invites.maxUses} THEN 1 ELSE ${invites.revoked} END`,
     })
     .where(
       and(

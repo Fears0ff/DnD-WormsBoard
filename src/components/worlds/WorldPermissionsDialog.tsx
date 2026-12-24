@@ -3,7 +3,7 @@ import { Shield, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/providers/trpc";
 import { trpcErrorMessage } from "@/lib/api";
-import type { WorldDto, WorldPermissionDto } from "@contracts/worlds";
+import type { WorldDto, WorldEntityReferenceDto, WorldPermissionDto } from "@contracts/worlds";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -30,12 +30,35 @@ export function WorldPermissionsDialog({ open, onOpenChange, world, permissions 
   const users = (usersQuery.data ?? []).filter((user) => user.gameRole !== "master");
   const scopes = scopesQuery.data ?? [];
   const userName = (id: number) => usersQuery.data?.find((user) => user.id === id)?.displayName || `Пользователь #${id}`;
-  const scopeName = (id: number | null) => id === null ? "Весь мир" : scopes.find((entity) => entity.id === id)?.name ?? `Запись #${id}`;
+  // Человекочитаемая область прав: полный путь от корня
+  // («Королевство / Долина / Таверна»), а не одно имя — в плоском списке
+  // одноимённые локации неотличимы. Предок вне списка (скрыт/не опубликован)
+  // обрывает цепочку, циклы parentId обрываются по seen.
+  const scopeById = new Map(scopes.map((entity) => [entity.id, entity]));
+  const scopePath = (entity: WorldEntityReferenceDto): string => {
+    const parts = [entity.name];
+    const seen = new Set<number>([entity.id]);
+    let cursor = entity;
+    while (cursor.parentId !== null) {
+      const parent = scopeById.get(cursor.parentId);
+      if (!parent || seen.has(parent.id)) break;
+      seen.add(parent.id);
+      parts.unshift(parent.name);
+      cursor = parent;
+    }
+    return parts.join(" / ");
+  };
+  const sortedScopes = [...scopes].sort((a, b) => scopePath(a).localeCompare(scopePath(b), "ru"));
+  const scopeName = (id: number | null) => {
+    if (id === null) return "Весь мир";
+    const entity = scopeById.get(id);
+    return entity ? scopePath(entity) : `Запись #${id}`;
+  };
   return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-xl">
     <DialogHeader><DialogTitle className="flex items-center gap-2 text-sm"><Shield className="size-4 text-primary" /> Права в мире «{world.name}»</DialogTitle><DialogDescription className="text-xs">Права на ветку автоматически распространяются на все дочерние записи.</DialogDescription></DialogHeader>
     <div className="grid gap-3 sm:grid-cols-2">
       <div className="space-y-1.5"><Label className="text-xs">Аккаунт</Label><Select value={userId} onValueChange={setUserId}><SelectTrigger className="w-full"><SelectValue placeholder="Выберите пользователя" /></SelectTrigger><SelectContent>{users.map((user) => <SelectItem key={user.id} value={String(user.id)}>{user.displayName || user.login}</SelectItem>)}</SelectContent></Select></div>
-      <div className="space-y-1.5"><Label className="text-xs">Область прав</Label><Select value={scope} onValueChange={setScope}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="world">Весь мир</SelectItem>{scopes.map((entity) => <SelectItem key={entity.id} value={String(entity.id)}>{entity.name}</SelectItem>)}</SelectContent></Select></div>
+      <div className="space-y-1.5"><Label className="text-xs">Область прав</Label><Select value={scope} onValueChange={setScope}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="world">Весь мир</SelectItem>{sortedScopes.map((entity) => <SelectItem key={entity.id} value={String(entity.id)}>{scopePath(entity)}</SelectItem>)}</SelectContent></Select></div>
     </div>
     <div className="flex gap-5"><label className="flex cursor-pointer items-center gap-2 text-xs"><Checkbox checked={canAdd} onCheckedChange={(value) => setCanAdd(value === true)} /> Добавление</label><label className="flex cursor-pointer items-center gap-2 text-xs"><Checkbox checked={canEdit} onCheckedChange={(value) => setCanEdit(value === true)} /> Редактирование и удаление</label></div>
     <Button size="sm" disabled={!userId || (!canAdd && !canEdit) || setPermission.isPending} onClick={() => setPermission.mutate({ worldId: world.id, userId: Number(userId), entityId: scope === "world" ? null : Number(scope), canAdd, canEdit }, { onSuccess: () => { invalidateWorlds(); toast.success("Права сохранены"); }, onError: (error) => toast.error(trpcErrorMessage(error, "Не удалось сохранить права")) })}>Выдать права</Button>

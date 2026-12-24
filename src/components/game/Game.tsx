@@ -25,6 +25,8 @@ import { CharactersDialog } from "@/components/characters/CharactersDialog";
 import { NotesDialog } from "@/components/notes/NotesDialog";
 import { CompendiumDialog } from "@/components/compendium/CompendiumDialog";
 
+const EMPTY_STACK: TokenDto[] = [];
+
 export function Game() {
   const navigate = useNavigate();
   const [viewCampaignId, setViewCampaignId] = useState<number | undefined>(undefined);
@@ -92,6 +94,29 @@ export function Game() {
     () => new Set(Object.keys(pendingMoves).map(Number)),
     [pendingMoves],
   );
+
+  // Выбранный токен «вытаскивается наверх» стопки: BoardCanvas рисует и
+  // хит-тестирует токены в порядке массива, поэтому выбранный ставим в конец.
+  // Серверный порядок токенов при этом не меняется.
+  const orderedTokens = useMemo(() => {
+    if (selectedTokenId === null) return displayTokens;
+    const index = displayTokens.findIndex((token) => token.id === selectedTokenId);
+    if (index < 0 || index === displayTokens.length - 1) return displayTokens;
+    const next = displayTokens.slice();
+    next.push(next.splice(index, 1)[0]);
+    return next;
+  }, [displayTokens, selectedTokenId]);
+
+  // Стопка выбранного токена: та же клетка и размер (как в BoardCanvas).
+  const selectedStack = useMemo(() => {
+    if (selectedTokenId === null) return EMPTY_STACK;
+    const selected = displayTokens.find((token) => token.id === selectedTokenId);
+    if (!selected) return EMPTY_STACK;
+    return displayTokens.filter(
+      (token) =>
+        token.cellX === selected.cellX && token.cellY === selected.cellY && token.size === selected.size,
+    );
+  }, [displayTokens, selectedTokenId]);
 
   /** Drag завершён: локальная позиция остаётся pending до settle мутации. */
   const handleTokenDrop = (token: TokenDto, cellX: number, cellY: number) => {
@@ -216,7 +241,7 @@ export function Game() {
           {board ? (
             <BoardCanvas
               board={board}
-              tokens={displayTokens}
+              tokens={orderedTokens}
               meId={data.me.id}
               isMaster={!!isMaster}
               showGrid={gridOn}
@@ -278,10 +303,37 @@ export function Game() {
           )}
 
           {board && selectedToken ? (
-            <div
-              data-testid="token-inspector"
-              className="panel absolute bottom-3 left-3 flex max-w-[calc(100%-1.5rem)] items-center gap-3 px-3 py-2 shadow-sm"
-            >
+            <div className="absolute bottom-3 left-3 flex max-w-[calc(100%-1.5rem)] flex-col items-start gap-2">
+              {/* Стопка наслоённых токенов: верхний первый. Выбор элемента
+                  поднимает токен наверх стопки (см. orderedTokens). */}
+              {selectedStack.length > 1 ? (
+                <div data-testid="token-stack-panel" className="panel w-56 px-2 py-1.5 shadow-sm">
+                  <p className="px-1 pb-1 text-[10px] uppercase tracking-wide text-muted-foreground">
+                    Стопка · {selectedStack.length}
+                  </p>
+                  <div className="flex max-h-48 flex-col gap-0.5 overflow-y-auto">
+                    {[...selectedStack].reverse().map((token) => (
+                      <button
+                        key={token.id}
+                        type="button"
+                        onClick={() => setSelectedTokenId(token.id)}
+                        className={`ui-hover flex items-center gap-2 rounded px-1.5 py-1 text-left text-[11px] ${
+                          token.id === selectedToken.id ? "bg-secondary" : ""
+                        }`}
+                      >
+                        <span className="min-w-0 flex-1 truncate font-medium">{token.label}</span>
+                        {token.hp !== null && token.maxHp !== null ? (
+                          <span className="shrink-0 text-muted-foreground">{token.hp}/{token.maxHp}</span>
+                        ) : null}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+              <div
+                data-testid="token-inspector"
+                className="panel flex items-center gap-3 px-3 py-2 shadow-sm"
+              >
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="truncate text-xs font-medium">{selectedToken.label}</span>
@@ -351,6 +403,7 @@ export function Game() {
               >
                 <X className="size-3.5" />
               </Button>
+              </div>
             </div>
           ) : null}
         </section>

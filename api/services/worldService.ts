@@ -418,7 +418,7 @@ export function getWorldEntityDetails(
     if (!referenceId) return null;
     const target = findWorldEntity(db, referenceId);
     return target && target.worldId === worldId && isVisible(target, user)
-      ? { id: target.id, name: target.name, type: target.type }
+      ? { id: target.id, name: target.name, type: target.type, parentId: target.parentId }
       : null;
   };
   // Цепочка предков для хлебных крошек: от корня вниз до ближайшего

@@ -204,6 +204,8 @@ export interface WorldEntityReferenceDto {
   id: number;
   name: string;
   type: WorldEntityType;
+  /** Родитель записи; нужен селекторам для человекочитаемых путей. */
+  parentId: number | null;
 }
 
 /** Подробности одной записи: сама запись, видимые родитель/фракция и связи. */

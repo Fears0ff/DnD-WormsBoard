@@ -95,6 +95,25 @@ describe("users", () => {
     );
   });
 
+  it("revokes an invite automatically when its uses are exhausted", async () => {
+    const master = await registerUser("boss");
+    const asMaster = await newContext(master.cookie);
+    const invite = await asMaster.caller.invites.create(undefined);
+
+    await registerUser("pawn", "password-123", undefined, invite.code);
+
+    const after = (await asMaster.caller.invites.list()).find((row) => row.id === invite.id);
+    expect(after?.uses).toBe(1);
+    expect(after?.revoked).toBe(true);
+
+    // Повторная регистрация по исчерпанному коду отклоняется.
+    const anon = await newContext();
+    await expectTrpcError(
+      anon.caller.auth.register({ login: "pawn2", password: "password-123", inviteCode: invite.code }),
+      "FORBIDDEN",
+    );
+  });
+
   it("setGameRole on a missing user is 404", async () => {
     const master = await registerUser("boss");
     const asMaster = await newContext(master.cookie);

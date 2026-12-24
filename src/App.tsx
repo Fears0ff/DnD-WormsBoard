@@ -26,7 +26,10 @@ export default function App() {
       />
     );
   } else if (me.isError || !me.data) {
-    content = <AuthScreen />;
+    // Ссылка-приглашение /invite/<code>: AuthScreen рендерится вне <Routes>,
+    // поэтому код достаём из pathname и передаём пропом.
+    const inviteMatch = window.location.pathname.match(/^\/invite\/([^/]+)\/?$/);
+    content = <AuthScreen inviteCode={inviteMatch ? decodeURIComponent(inviteMatch[1]) : undefined} />;
   } else {
     content = (
       <Routes>

@@ -8,14 +8,15 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { BrandMark } from "@/components/game/FullScreenState";
 
-export function AuthScreen() {
+export function AuthScreen({ inviteCode: initialInviteCode }: { inviteCode?: string }) {
   const navigate = useNavigate();
-  const [tab, setTab] = useState<"login" | "register">("login");
+  // По ссылке-приглашению открываем сразу регистрацию с заполненным кодом.
+  const [tab, setTab] = useState<"login" | "register">(initialInviteCode ? "register" : "login");
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [inviteCode, setInviteCode] = useState("");
+  const [inviteCode, setInviteCode] = useState(initialInviteCode ?? "");
   const [error, setError] = useState<string | null>(null);
 
   const loginMutation = api.auth.login.useMutation();
