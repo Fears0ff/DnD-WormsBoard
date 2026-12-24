@@ -70,6 +70,7 @@ export function UsersDialog({
   const removeUserMutation = api.users.remove.useMutation();
   const createInviteMutation = api.invites.create.useMutation();
   const revokeInviteMutation = api.invites.revoke.useMutation();
+  const removeInviteMutation = api.invites.remove.useMutation();
 
   const changeRole = (userId: number, gameRole: GameRole) => {
     setRoleMutation.mutate(
@@ -127,6 +128,22 @@ export function UsersDialog({
         },
         onError: (err) => {
           toast.error(trpcErrorMessage(err, "Не удалось отозвать приглашение"));
+          invalidateInvites();
+        },
+      },
+    );
+  };
+
+  // Неактивное приглашение (отозвано/исчерпано/истекло) можно убрать из списка.
+  const removeInvite = (invite: InviteDto) => {
+    removeInviteMutation.mutate(
+      { id: invite.id },
+      {
+        onSuccess: () => {
+          invalidateInvites();
+        },
+        onError: (err) => {
+          toast.error(trpcErrorMessage(err, "Не удалось удалить приглашение"));
           invalidateInvites();
         },
       },
@@ -315,7 +332,19 @@ export function UsersDialog({
                         >
                           <X className="size-3" />
                         </Button>
-                      ) : null}
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="ui-hover size-6 text-muted-foreground hover:text-destructive-foreground"
+                          title="Удалить из списка"
+                          disabled={removeInviteMutation.isPending}
+                          onClick={() => removeInvite(invite)}
+                        >
+                          <Trash2 className="size-3" />
+                        </Button>
+                      )}
                     </div>
                   </li>
                 );

@@ -81,7 +81,10 @@
 .wiki-top-actions a, .wiki-top-actions button, .wiki-subheader button { display: inline-flex; align-items: center; gap: 6px; border-radius: 24px; padding: 8px 14px; color: #b0c4e8; font-size: .82rem; font-weight: 600; transition: background .2s, color .2s; }
 .wiki-top-actions a:hover, .wiki-top-actions button:hover, .wiki-subheader button:hover, .wiki-subheader button.active { background: #4b6fa0; color: #fff; }
 .wiki-top-actions svg, .wiki-subheader svg { width: 15px; height: 15px; }
-.wiki-world-select { width: 160px; background: #1e2a4a; border-color: #2a3a5c; color: #eee; }
+/* Селектор мира: тянется по имени до 2× базовой ширины, лишнее обрезается
+   многоточием, не налезая на стрелку. */
+.wiki-world-select { width: auto; min-width: 160px; max-width: 320px; background: #1e2a4a; border-color: #2a3a5c; color: #eee; }
+.wiki-world-select [data-slot="select-value"] { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wiki-subheader { padding: 10px 30px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: #1a2340; border-bottom: 1px solid #2a3a5c; }
 .wiki-layout { display: flex; min-height: calc(100dvh - 140px); }
 .wiki-main { flex: 1; min-width: 0; padding: 26px 30px 40px; }

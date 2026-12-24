@@ -9,6 +9,7 @@ import {
   isEditableTarget,
   screenToWorld,
   tokenCenterWorld,
+  tokensOverlap,
   zoomAt,
   type ViewState,
 } from "@/lib/geometry";
@@ -455,18 +456,30 @@ export function BoardCanvas(props: BoardCanvasProps) {
         }
       }
 
-      // Стопки токенов (совпадают позиция и размер) — штатная ситуация:
-      // верхний токен стопки помечается бейджем с числом токенов, а клик
-      // перебирает их по кругу (см. onPointerUp).
-      const stacks = new Map<string, { count: number; topId: number }>();
-      for (const t of p.tokens) {
-        const isDragged = drag?.tokenId === t.id && drag.moved;
-        const posX = isDragged ? drag.cellX : t.cellX;
-        const posY = isDragged ? drag.cellY : t.cellY;
-        const key = `${posX}:${posY}:${t.size}`;
-        const entry = stacks.get(key);
-        stacks.set(key, { count: (entry?.count ?? 0) + 1, topId: t.id });
+      // Стопки токенов (пересекающиеся области, в т.ч. разных размеров) —
+      // штатная ситуация: верхний токен стопки помечается бейджем с числом
+      // токенов, а клик перебирает их по кругу (см. onPointerUp). Группы
+      // собираются union-find'ом: A на B и B на C — одна стопка.
+      const positioned = p.tokens.map((t) =>
+        drag?.tokenId === t.id && drag.moved ? { ...t, cellX: drag.cellX, cellY: drag.cellY } : t,
+      );
+      const stackParent = positioned.map((_, index) => index);
+      const findRoot = (i: number): number =>
+        stackParent[i] === i ? i : (stackParent[i] = findRoot(stackParent[i]));
+      for (let i = 0; i < positioned.length; i += 1) {
+        for (let j = i + 1; j < positioned.length; j += 1) {
+          if (tokensOverlap(positioned[i], positioned[j])) {
+            stackParent[findRoot(i)] = findRoot(j);
+          }
+        }
       }
+      const stacks = new Map<number, { count: number; topId: number }>();
+      positioned.forEach((t, index) => {
+        const root = findRoot(index);
+        const entry = stacks.get(root);
+        // positioned идёт в порядке отрисовки: верхний — последний в группе.
+        stacks.set(root, { count: (entry?.count ?? 0) + 1, topId: t.id });
+      });
       for (const { count, topId } of stacks.values()) {
         if (count < 2) continue;
         const t = p.tokens.find((tok) => tok.id === topId);

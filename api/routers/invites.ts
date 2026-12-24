@@ -5,7 +5,7 @@ import {
 } from "../../contracts/invites";
 import { getDb } from "../../db/connection";
 import { listInvites } from "../repositories/invites";
-import { createInvite, revokeInviteById } from "../services/inviteService";
+import { createInvite, removeInviteById, revokeInviteById } from "../services/inviteService";
 
 /** Invite codes are created and managed by the master only. */
 export const invitesRouter = createRouter({
@@ -20,5 +20,12 @@ export const invitesRouter = createRouter({
     .mutation(({ input }) => {
       const row = revokeInviteById(getDb(), input.id);
       return { revokedId: row.id };
+    }),
+
+  remove: masterProcedure
+    .input(inviteIdInputSchema)
+    .mutation(({ input }) => {
+      const row = removeInviteById(getDb(), input.id);
+      return { removedId: row.id };
     }),
 });

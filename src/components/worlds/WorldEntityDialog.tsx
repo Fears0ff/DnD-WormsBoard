@@ -7,6 +7,7 @@ import { boardImageUrl, fileToBase64, IMAGE_ACCEPT_ATTR, mediaApi, validatePicke
 import type { WorldDto, WorldEntityDto, WorldEntityType } from "@contracts/worlds";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -51,6 +52,15 @@ export function WorldEntityDialog({ world, type: initialType, entity, onClose, o
   const parentRequired = ["region", "city", "place"].includes(type);
   const parents = entities.filter((item) => allowedParents[type]?.includes(item.type) && item.id !== entity?.id);
   const factions = entities.filter((item) => item.type === "faction" && item.id !== entity?.id);
+  // Длинные списки — комбобоксы с активным поиском.
+  const parentOptions: ComboboxOption[] = [
+    ...(!parentRequired ? [{ value: "none", label: "Без локации" }] : []),
+    ...parents.map((item) => ({ value: String(item.id), label: `${item.name} · ${WORLD_TYPE_LABELS[item.type]}` })),
+  ];
+  const factionOptions: ComboboxOption[] = [
+    { value: "none", label: "Без фракции" },
+    ...factions.map((item) => ({ value: String(item.id), label: item.name })),
+  ];
   const characters = entities.filter((item) => item.type === "character" && item.id !== entity?.id);
 
   const save = () => {
@@ -80,11 +90,11 @@ export function WorldEntityDialog({ world, type: initialType, entity, onClose, o
     <ScrollArea className="min-h-0 flex-1 pr-3"><div className="space-y-4 pb-2">
       {!entity ? <Field label="Тип записи"><Select value={type} onValueChange={(value) => { setType(value as WorldEntityType); setParentId(null); }}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent>{Object.entries(WORLD_TYPE_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></Field> : null}
       <Field label="Название"><Input autoFocus value={name} maxLength={160} onChange={(e) => setName(e.target.value)} /></Field>
-      {allowedParents[type] ? <Field label={type === "character" || type === "event" ? "Город или место" : "Родительская локация"}><Select value={parentId ? String(parentId) : "none"} onValueChange={(value) => setParentId(value === "none" ? null : Number(value))}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent>{!parentRequired ? <SelectItem value="none">Без локации</SelectItem> : null}{parents.map((item) => <SelectItem key={item.id} value={String(item.id)}>{item.name} · {WORLD_TYPE_LABELS[item.type]}</SelectItem>)}</SelectContent></Select></Field> : null}
+      {allowedParents[type] ? <Field label={type === "character" || type === "event" ? "Город или место" : "Родительская локация"}><Combobox value={parentId ? String(parentId) : "none"} onChange={(value) => setParentId(value === "none" ? null : Number(value))} options={parentOptions} placeholder="Выберите локацию" /></Field> : null}
       <Field label="Описание"><Textarea value={description} onChange={(e) => setDescription(e.target.value)} className="min-h-28" maxLength={300_000} /></Field>
       {type === "character" ? <>
         <div className="grid gap-3 sm:grid-cols-3"><Field label="Раса"><Input value={race} onChange={(e) => setRace(e.target.value)} /></Field><Field label="Роль"><Input value={role} onChange={(e) => setRole(e.target.value)} /></Field><Field label="Статус"><Input value={statusText} onChange={(e) => setStatusText(e.target.value)} /></Field></div>
-        <Field label="Фракция"><Select value={factionId ? String(factionId) : "none"} onValueChange={(value) => setFactionId(value === "none" ? null : Number(value))}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">Без фракции</SelectItem>{factions.map((item) => <SelectItem key={item.id} value={String(item.id)}>{item.name}</SelectItem>)}</SelectContent></Select></Field>
+        <Field label="Фракция"><Combobox value={factionId ? String(factionId) : "none"} onChange={(value) => setFactionId(value === "none" ? null : Number(value))} options={factionOptions} placeholder="Выберите фракцию" /></Field>
       </> : null}
       {type === "event" ? <>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4"><Field label="День"><Input value={day} onChange={(e) => setDay(e.target.value)} /></Field><Field label="Месяц"><Input value={month} onChange={(e) => setMonth(e.target.value)} /></Field><Field label="Год"><Input value={year} onChange={(e) => setYear(e.target.value)} /></Field><Field label="Эра"><Select value={era} onValueChange={(value) => setEra(value as "before" | "after")}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="before">ДО</SelectItem><SelectItem value="after">ПО</SelectItem></SelectContent></Select></Field></div>

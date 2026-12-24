@@ -4,6 +4,8 @@ import type { InviteRow } from "../../db/schema";
 import type { InviteCreateInput, InviteDto } from "../../contracts/invites";
 import { findUserById } from "../repositories/users";
 import {
+  deleteInvite,
+  findInviteById,
   generateInviteCode,
   insertInvite,
   revokeInvite as repoRevokeInvite,
@@ -59,4 +61,24 @@ export function revokeInviteById(db: AppDatabase, id: number): InviteRow {
     throw new TRPCError({ code: "NOT_FOUND", message: "Invite not found" });
   }
   return row;
+}
+
+/**
+ * Удаление приглашения из списка. Доступно только для неактивного кода
+ * (отозван, исчерпан или истёк): активный сначала нужно отозвать.
+ */
+export function removeInviteById(db: AppDatabase, id: number): InviteRow {
+  const row = findInviteById(db, id);
+  if (!row) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Invite not found" });
+  }
+  const expired = row.expiresAt !== null && row.expiresAt <= Date.now();
+  if (!row.revoked && row.uses < row.maxUses && !expired) {
+    throw new TRPCError({ code: "CONFLICT", message: "Active invite cannot be removed" });
+  }
+  const deleted = deleteInvite(db, id);
+  if (!deleted) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Invite not found" });
+  }
+  return deleted;
 }

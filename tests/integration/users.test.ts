@@ -114,6 +114,22 @@ describe("users", () => {
     );
   });
 
+  it("removes only inactive invites", async () => {
+    const master = await registerUser("boss");
+    const asMaster = await newContext(master.cookie);
+
+    const active = await asMaster.caller.invites.create(undefined);
+    await expectTrpcError(asMaster.caller.invites.remove({ id: active.id }), "CONFLICT");
+
+    const used = await asMaster.caller.invites.create(undefined);
+    await registerUser("pawn", "password-123", undefined, used.code);
+    await asMaster.caller.invites.remove({ id: used.id });
+
+    const remaining = await asMaster.caller.invites.list();
+    expect(remaining.some((row) => row.id === used.id)).toBe(false);
+    expect(remaining.some((row) => row.id === active.id)).toBe(true);
+  });
+
   it("setGameRole on a missing user is 404", async () => {
     const master = await registerUser("boss");
     const asMaster = await newContext(master.cookie);

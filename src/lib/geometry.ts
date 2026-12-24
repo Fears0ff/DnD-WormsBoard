@@ -94,6 +94,18 @@ export function tokenCenterWorld(
 }
 
 /**
+ * Области двух токенов (клетка + размер) пересекаются — токены наслоены.
+ * Работает и для токенов разных размеров.
+ */
+export function tokensOverlap(
+  a: { cellX: number; cellY: number; size: number },
+  b: { cellX: number; cellY: number; size: number },
+): boolean {
+  return a.cellX < b.cellX + b.size && b.cellX < a.cellX + a.size
+    && a.cellY < b.cellY + b.size && b.cellY < a.cellY + a.size;
+}
+
+/**
  * Hit-test по кругу токена. Возвращает id верхнего токена
  * (последний в массиве рисуется поверх) или null.
  */

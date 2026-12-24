@@ -46,6 +46,14 @@ export function findInviteByCode(db: Db, code: string): InviteRow | undefined {
   return db.select().from(invites).where(eq(invites.code, code)).get();
 }
 
+export function findInviteById(db: Db, id: number): InviteRow | undefined {
+  return db.select().from(invites).where(eq(invites.id, id)).get();
+}
+
+export function deleteInvite(db: Db, id: number): InviteRow | undefined {
+  return db.delete(invites).where(eq(invites.id, id)).returning().get();
+}
+
 /** Newest first; createdByName resolved via join. */
 export function listInvites(db: Db): InviteDto[] {
   const rows = db
