@@ -39,6 +39,7 @@ export function WorldEntityDialog({ world, type: initialType, entity, onClose, o
 }) {
   const [type, setType] = useState<WorldEntityType>(initialType);
   const [name, setName] = useState(entity?.name ?? "");
+  const [summary, setSummary] = useState(entity?.summary ?? "");
   const [description, setDescription] = useState(entity?.description ?? "");
   // Каскад географии: [территория, регион, город, место]. parentId записи —
   // самый глубокий выбранный уровень (для персонажа/события — город/место).
@@ -120,7 +121,7 @@ export function WorldEntityDialog({ world, type: initialType, entity, onClose, o
     const fields = {
       parentId: allowedParents[type] ? parentId : null,
       factionId: type === "character" ? factionId : null,
-      name, description, race: type === "character" ? race : "", role: type === "character" ? role : "",
+      name, summary, description, race: type === "character" ? race : "", role: type === "character" ? role : "",
       statusText: type === "character" ? statusText : "", day: type === "event" ? day : "",
       month: type === "event" ? month : "", year: type === "event" ? year : "", era,
       imageKey, mapKeys: locations.has(type) ? mapKeys : [], characterIds: type === "event" ? characterIds : [], visibility,
@@ -143,7 +144,8 @@ export function WorldEntityDialog({ world, type: initialType, entity, onClose, o
     <ScrollArea className="min-h-0 flex-1 pr-3"><div className="space-y-4 pb-2">
       {!entity ? <Field label="Тип записи"><Select value={type} onValueChange={(value) => { setType(value as WorldEntityType); setChain([null, null, null, null]); }}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent>{Object.entries(WORLD_TYPE_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></Field> : null}
       <Field label="Название"><Input autoFocus value={name} maxLength={160} onChange={(e) => setName(e.target.value)} /></Field>
-      {depth > 0 ? <Field label={type === "character" || type === "event" ? "География (город или место)" : "Родительская локация"}><div className="grid gap-3 sm:grid-cols-2">{LOCATION_CHAIN.slice(0, depth).map((levelType, level) => <Combobox key={levelType} value={activeChain[level] !== null ? String(activeChain[level]) : "none"} onChange={(value) => selectLevel(level, value)} options={levelOptions(level)} placeholder={WORLD_TYPE_LABELS[levelType]} searchPlaceholder={`Поиск: ${WORLD_TYPE_LABELS[levelType].toLowerCase()}…`} />)}</div></Field> : null}
+      {depth > 0 ? <Field label={type === "character" || type === "event" ? "География (город или место)" : "Родительская локация"}><div className="grid gap-3 sm:grid-cols-2">{LOCATION_CHAIN.slice(0, depth).map((levelType, level) => <div key={levelType} className="space-y-1"><Label className="text-[11px] text-muted-foreground">{WORLD_TYPE_LABELS[levelType]}</Label><Combobox value={activeChain[level] !== null ? String(activeChain[level]) : "none"} onChange={(value) => selectLevel(level, value)} options={levelOptions(level)} placeholder={WORLD_TYPE_LABELS[levelType]} searchPlaceholder={`Поиск: ${WORLD_TYPE_LABELS[levelType].toLowerCase()}…`} /></div>)}</div></Field> : null}
+      <Field label="Краткое описание"><Input value={summary} maxLength={500} placeholder="Пара строк на карточку-превью" onChange={(e) => setSummary(e.target.value)} /></Field>
       <Field label="Описание"><Textarea value={description} onChange={(e) => setDescription(e.target.value)} className="min-h-28" maxLength={300_000} /></Field>
       {type === "character" ? <>
         <div className="grid gap-3 sm:grid-cols-3"><Field label="Раса"><Input value={race} onChange={(e) => setRace(e.target.value)} /></Field><Field label="Роль"><Input value={role} onChange={(e) => setRole(e.target.value)} /></Field><Field label="Статус"><Input value={statusText} onChange={(e) => setStatusText(e.target.value)} /></Field></div>

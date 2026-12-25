@@ -137,7 +137,7 @@ function WorldBrowser({ world, me }: { world: WorldDto; me: UserDto }) {
         ) : selectedId !== null ? (
           detailsQuery.isLoading ? <div className="wiki-loading"><Loader2 className="animate-spin" /> Загрузка записи…</div>
             : detailsQuery.isError || !details ? <div className="wiki-loading"><p>{trpcErrorMessage(detailsQuery.error, "Запись недоступна")}</p><Button className="mt-4" onClick={() => void detailsQuery.refetch()}>Повторить</Button></div>
-            : <div className="wiki-detail"><EntityDetails details={details} me={me} onSelect={setSelectedId} onEdit={() => setEditor({ type: details.entity.type, entity: details.entity })} onDeleted={() => setSelectedId(null)} /></div>
+            : <div className="wiki-detail"><EntityDetails details={details} me={me} onEdit={() => setEditor({ type: details.entity.type, entity: details.entity })} onDeleted={() => setSelectedId(null)} /></div>
         ) : (
           <EntityCards key={page} worldId={world.id} page={page} search="" onSelect={setSelectedId} />
         )}
@@ -177,7 +177,7 @@ function EntityCards({ worldId, page, search, scopeId, onSelect }: { worldId: nu
 function EntityCardGrid({ entities, cardList, onSelect }: { entities: WorldEntityDto[]; cardList: boolean; onSelect: (id: number) => void }) {
   return <div className={cardList ? "wiki-character-list" : "wiki-card-grid"}>{entities.map((entity) => <button key={entity.id} className={cardList ? "wiki-character-card" : "wiki-card"} onClick={() => onSelect(entity.id)}>
     {entity.imageKey ? <img src={boardImageUrl(entity.imageKey)} alt="" /> : <span className="wiki-image-placeholder"><Globe2 /></span>}
-    <span className="wiki-card-copy"><span className="wiki-card-type">{WORLD_TYPE_LABELS[entity.type]}{entity.visibility === "master" ? " · только мастеру" : ""}</span><strong>{entity.name}</strong><span>{entity.description || [entity.race, entity.role].filter(Boolean).join(" · ") || "Описание пока не добавлено"}</span></span>
+    <span className="wiki-card-copy"><span className="wiki-card-type">{WORLD_TYPE_LABELS[entity.type]}{entity.visibility === "master" ? " · только мастеру" : ""}</span><strong>{entity.name}</strong><span>{entity.summary || entity.description || [entity.race, entity.role].filter(Boolean).join(" · ") || "Описание пока не добавлено"}</span></span>
     {entity.reviewStatus !== "published" ? <Badge variant="secondary">{entity.reviewStatus}</Badge> : null}
   </button>)}</div>;
 }

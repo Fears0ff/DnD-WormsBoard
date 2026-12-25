@@ -23,6 +23,7 @@ import type {
   TokenUpdateInput,
   ZoneCreateInput,
   ZoneDto,
+  ZoneMoveInput,
 } from "../../contracts/game";
 import { bumpGameRevision, getGameRevision } from "../repositories/meta";
 import { findUserById, toUserDto } from "../repositories/users";
@@ -63,6 +64,7 @@ import {
   toTokenDto,
   toZoneDto,
   updateTokenRow,
+  updateZoneRow,
 } from "../repositories/game";
 import { publishGameChanged } from "../realtime/hub";
 
@@ -917,6 +919,38 @@ export function removeZone(
     }
     deleteZoneRow(t, id);
     return { value: { removedId: id }, revision: bumpGameRevision(t) };
+  });
+  publishGameChanged(result.revision);
+  return result;
+}
+
+/** Reposition a zone: same rights as removal — creator or master. */
+export function moveZone(
+  db: AppDatabase,
+  user: UserRow,
+  input: ZoneMoveInput,
+): MutationResult<ZoneDto> {
+  const result = db.transaction((tx) => {
+    const t = tx;
+    const zone = findZoneById(t, input.id);
+    if (!zone) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Zone not found" });
+    }
+    if (user.gameRole !== "master" && zone.createdBy !== user.id) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Можно двигать только свои зоны",
+      });
+    }
+    const updated = updateZoneRow(t, input.id, {
+      x: input.x,
+      y: input.y,
+      ...(input.angle !== undefined ? { angle: input.angle } : {}),
+    });
+    if (!updated) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Zone not found" });
+    }
+    return { value: toZoneDto(updated), revision: bumpGameRevision(t) };
   });
   publishGameChanged(result.revision);
   return result;

@@ -248,6 +248,7 @@ class EntityDtoAssembler {
       authorId: row.authorId,
       authorName: this.authors.get(row.authorId) ?? `Пользователь #${row.authorId}`,
       name: row.name,
+      summary: row.summary,
       description: row.description,
       race: row.race,
       role: row.role,
@@ -314,6 +315,7 @@ function patchFromInput(input: WorldEntityUpdateInput): Partial<WorldEntityRow> 
     ...(input.parentId !== undefined ? { parentId: input.parentId } : {}),
     ...(input.factionId !== undefined ? { factionId: input.factionId } : {}),
     ...(input.name !== undefined ? { name: input.name } : {}),
+    ...(input.summary !== undefined ? { summary: input.summary } : {}),
     ...(input.description !== undefined ? { description: input.description } : {}),
     ...(input.race !== undefined ? { race: input.race } : {}),
     ...(input.role !== undefined ? { role: input.role } : {}),
@@ -512,6 +514,7 @@ export function createWorldEntity(
       factionId: input.factionId,
       authorId: user.id,
       name: input.name,
+      summary: input.summary,
       description: input.description,
       race: input.race,
       role: input.role,
@@ -565,6 +568,7 @@ export function updateWorldEntity(
         factionId: row.factionId,
         authorId: user.id,
         name: row.name,
+        summary: row.summary,
         description: row.description,
         race: row.race,
         role: row.role,
@@ -614,6 +618,7 @@ export function approveWorldEntity(db: AppDatabase, user: UserRow, input: Approv
         parentId: draft.parentId,
         factionId: draft.factionId,
         name: draft.name,
+        summary: draft.summary,
         description: draft.description,
         race: draft.race,
         role: draft.role,
@@ -691,7 +696,7 @@ export function removeWorldPermission(db: AppDatabase, user: UserRow, id: number
 }
 
 interface WikiRecord {
-  id: string; name?: string; title?: string; description?: string; masterOnly?: boolean;
+  id: string; name?: string; title?: string; summary?: string; description?: string; masterOnly?: boolean;
   territoryId?: string; regionId?: string; cityId?: string; placeId?: string | null;
   faction?: string | null; race?: string; role?: string; status?: string;
   day?: string; month?: string; year?: string; era?: string; characterIds?: string[];
@@ -876,6 +881,7 @@ export async function importWorldWiki(
               parentId: parentId ?? null,
               factionId: factionId ?? null,
               name,
+              summary: item.summary ?? "",
               description: item.description ?? "",
               race: item.race ?? "",
               role: item.role ?? "",
@@ -906,6 +912,7 @@ export async function importWorldWiki(
             factionId: factionId ?? null,
             authorId: user.id,
             name,
+            summary: item.summary ?? "",
             description: item.description ?? "",
             race: item.race ?? "",
             role: item.role ?? "",
@@ -990,6 +997,7 @@ export async function exportWorldWiki(
     const record: WikiRecord = {
       id: externalId,
       name: row.name,
+      summary: row.summary || undefined,
       description: row.description || undefined,
       masterOnly: row.visibility === "master" || undefined,
     };

@@ -105,18 +105,19 @@
 .wiki-timeline .wiki-search-wrap > input { height: 36px; border-radius: 18px; background: #1e2a4a; }
 .wiki-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 20px; margin-top: 20px; }
 .wiki-card, .wiki-character-card { position: relative; overflow: hidden; text-align: left; border-radius: 16px; background: #1e2a4a; box-shadow: 0 8px 16px rgba(0,0,0,.35); transition: transform .2s, background .2s; }
-.wiki-card { padding: 14px; }
+/* Единый размер ячейки-превью: наполнение всегда прижато к верхнему краю. */
+.wiki-card { display: flex; flex-direction: column; height: 300px; padding: 14px; }
 .wiki-card:hover, .wiki-character-card:hover { transform: translateY(-4px); background: #2a3f66; }
 .wiki-card > img, .wiki-card > .wiki-image-placeholder { width: 100%; height: 150px; border-radius: 10px; object-fit: cover; background: #2a3f66; }
 .wiki-image-placeholder { display: flex; align-items: center; justify-content: center; color: #4b6fa0; }
 .wiki-image-placeholder svg { width: 42px; height: 42px; }
-.wiki-card-copy { display: flex; flex-direction: column; gap: 5px; padding-top: 10px; }
+.wiki-card-copy { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 5px; padding-top: 10px; }
 .wiki-card-copy strong { color: #d4e2ff; font-size: 1.05rem; }
 .wiki-card-copy > span:last-child { color: #aab8d8; font-size: .86rem; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .wiki-card-type { color: #7fc9ff; font-size: .7rem; font-weight: 600; }
 .wiki-card > .inline-flex { position: absolute; top: 8px; right: 8px; }
 .wiki-character-list { display: flex; flex-direction: column; gap: 12px; margin-top: 20px; }
-.wiki-character-card { display: flex; align-items: center; gap: 18px; padding: 14px; }
+.wiki-character-card { display: flex; align-items: flex-start; height: 120px; gap: 18px; padding: 14px; }
 .wiki-character-card > img, .wiki-character-card > .wiki-image-placeholder { flex: 0 0 76px; width: 76px; height: 76px; border-radius: 50%; object-fit: cover; }
 .wiki-character-card .wiki-card-copy { padding: 0; }
 .wiki-detail { border-radius: 16px; background: #1e2a4a; padding: 20px; }

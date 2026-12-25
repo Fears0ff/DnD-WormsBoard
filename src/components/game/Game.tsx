@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { BookOpen, EyeOff, Map as MapIcon, Minus, Pencil, Plus, Trash2, X } from "lucide-react";
+import { BookOpen, EyeOff, Map as MapIcon, Minus, Move, Pencil, Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, gameStateKey, invalidateGameState, trpcErrorCode, trpcErrorMessage } from "@/lib/api";
 import { queryClient } from "@/providers/trpc";
-import { TOKEN_KIND_LABELS, type GameStateDto, type TokenDto } from "@/lib/game-contract";
+import { TOKEN_KIND_LABELS, type GameStateDto, type TokenDto, type ZoneDto } from "@/lib/game-contract";
 import {
   applyPendingMoves,
   clearPendingMove,
@@ -52,6 +52,8 @@ export function Game() {
   const [selectedTokenId, setSelectedTokenId] = useState<number | null>(null);
   const [selectedZoneId, setSelectedZoneId] = useState<number | null>(null);
   const [zoneTool, setZoneTool] = useState<ZoneToolDraft | null>(null);
+  /** Зона, которую сейчас переставляют тем же размещением (null — новая). */
+  const [movingZoneId, setMovingZoneId] = useState<number | null>(null);
   const [pendingMoves, setPendingMoves] = useState<PendingMoves>(EMPTY_PENDING_MOVES);
   const [tokenDialog, setTokenDialog] = useState<TokenDialogState>(null);
   const [initiativeOpen, setInitiativeOpen] = useState(false);
@@ -65,6 +67,7 @@ export function Game() {
   const adjustHpMutation = api.tokens.adjustHp.useMutation();
   const addZoneMutation = api.zones.add.useMutation();
   const removeZoneMutation = api.zones.remove.useMutation();
+  const moveZoneMutation = api.zones.move.useMutation();
   const createBoardMutation = api.boards.create.useMutation();
   const characterCardsQuery = api.compendium.list.useQuery(
     { type: "character", page: 1, limit: 200 },
@@ -100,6 +103,7 @@ export function Game() {
     setSelectedTokenId(null);
     setSelectedZoneId(null);
     setZoneTool(null);
+    setMovingZoneId(null);
     setPendingMoves(EMPTY_PENDING_MOVES);
     setTokenDialog(null);
   }
@@ -173,6 +177,21 @@ export function Game() {
   /** Размещение зоны завершено на canvas: черновик инструмента + якорь/угол. */
   const handleZonePlace = (placement: { x: number; y: number; angle: number }) => {
     if (!board || !zoneTool) return;
+    if (movingZoneId !== null) {
+      moveZoneMutation.mutate(
+        { id: movingZoneId, ...placement },
+        {
+          onSuccess: (result) => {
+            setMovingZoneId(null);
+            setZoneTool(null);
+            setSelectedZoneId(result.zone.id);
+            invalidateGameState();
+          },
+          onError: (error) => toast.error(trpcErrorMessage(error, "Не удалось переместить зону")),
+        },
+      );
+      return;
+    }
     addZoneMutation.mutate(
       { boardId: board.id, ...zoneTool, ...placement },
       {
@@ -180,6 +199,25 @@ export function Game() {
         onError: (error) => toast.error(trpcErrorMessage(error, "Не удалось разместить зону")),
       },
     );
+  };
+
+  /** Перемещение зоны тем же размещением, что и создание, с её параметрами. */
+  const startMoveZone = (zone: ZoneDto) => {
+    setSelectedZoneId(null);
+    setMovingZoneId(zone.id);
+    setZoneTool({
+      shape: zone.shape,
+      size: zone.size,
+      length: zone.length,
+      width: zone.width,
+      color: zone.color,
+      opacity: zone.opacity,
+    });
+  };
+
+  const cancelZoneTool = () => {
+    setZoneTool(null);
+    setMovingZoneId(null);
   };
 
   const removeZone = (id: number) => {
@@ -260,7 +298,7 @@ export function Game() {
         wsStatus={wsStatus}
         onAddToken={() => setTokenDialog({ mode: "add" })}
         zoneToolActive={zoneTool !== null}
-        onToggleZoneTool={() => setZoneTool(zoneTool ? null : DEFAULT_ZONE_DRAFT)}
+        onToggleZoneTool={() => (zoneTool ? cancelZoneTool() : setZoneTool(DEFAULT_ZONE_DRAFT))}
         onOpenInitiative={() => setInitiativeOpen(true)}
         onOpenUsers={() => setUsersOpen(true)}
         onOpenCompendium={() => setCompendiumOpen(true)}
@@ -314,7 +352,7 @@ export function Game() {
               onTokenDrop={handleTokenDrop}
               onEditToken={(token) => setTokenDialog({ mode: "edit", token })}
               onZonePlace={handleZonePlace}
-              onZoneToolEnd={() => setZoneTool(null)}
+              onZoneToolEnd={cancelZoneTool}
             />
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
@@ -367,9 +405,22 @@ export function Game() {
             </div>
           )}
 
-          {board && zoneTool ? (
+          {board && zoneTool && movingZoneId === null ? (
             <div className="absolute right-3 top-3">
-              <ZoneToolPanel draft={zoneTool} onChange={setZoneTool} onClose={() => setZoneTool(null)} />
+              <ZoneToolPanel draft={zoneTool} onChange={setZoneTool} onClose={cancelZoneTool} />
+            </div>
+          ) : null}
+
+          {board && zoneTool && movingZoneId !== null ? (
+            <div className="absolute right-3 top-3">
+              <div className="panel flex items-center gap-3 px-3 py-2 shadow-sm">
+                <p className="max-w-56 text-[11px] leading-snug text-muted-foreground">
+                  Перемещение зоны: клики как при размещении, Esc — отмена.
+                </p>
+                <Button variant="ghost" size="sm" className="ui-hover h-7 w-7 p-0" onClick={cancelZoneTool} aria-label="Отменить перемещение">
+                  <X className="size-3.5" />
+                </Button>
+              </div>
             </div>
           ) : null}
 
@@ -384,15 +435,25 @@ export function Game() {
                   </p>
                 </div>
                 {isMaster || selectedZone.createdBy === data.me.id ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="ui-hover h-7 gap-1 text-[11px]"
-                    disabled={removeZoneMutation.isPending}
-                    onClick={() => removeZone(selectedZone.id)}
-                  >
-                    <Trash2 className="size-3" /> Удалить
-                  </Button>
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="ui-hover h-7 gap-1 text-[11px]"
+                      onClick={() => startMoveZone(selectedZone)}
+                    >
+                      <Move className="size-3" /> Переместить
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="ui-hover h-7 gap-1 text-[11px]"
+                      disabled={removeZoneMutation.isPending}
+                      onClick={() => removeZone(selectedZone.id)}
+                    >
+                      <Trash2 className="size-3" /> Удалить
+                    </Button>
+                  </>
                 ) : null}
                 <Button
                   variant="ghost"

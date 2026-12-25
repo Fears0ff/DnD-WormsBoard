@@ -339,3 +339,16 @@ export function insertZone(
 export function deleteZoneRow(db: Db, id: number): void {
   db.delete(boardZones).where(eq(boardZones.id, id)).run();
 }
+
+export function updateZoneRow(
+  db: Db,
+  id: number,
+  patch: Partial<Pick<BoardZoneRow, "x" | "y" | "angle">>,
+): BoardZoneRow | undefined {
+  return db
+    .update(boardZones)
+    .set({ ...patch, updatedAt: Date.now() })
+    .where(eq(boardZones.id, id))
+    .returning()
+    .get();
+}

@@ -386,6 +386,8 @@ export const worldEntities = sqliteTable(
     factionId: integer("faction_id"),
     authorId: integer("author_id").notNull().references(() => users.id),
     name: text("name").notNull(),
+    /** Короткий текст для превью-карточек; полный текст — в description. */
+    summary: text("summary").notNull().default(""),
     description: text("description").notNull().default(""),
     race: text("race").notNull().default(""),
     role: text("role").notNull().default(""),

@@ -220,6 +220,15 @@ export type ZoneCreateInput = z.infer<typeof zoneCreateInputSchema>;
 
 export const zoneIdInputSchema = z.object({ id: idSchema });
 
+/** Перемещение зоны: новый якорь и (для направленных форм) направление. */
+export const zoneMoveInputSchema = z.object({
+  id: idSchema,
+  x: zoneCoordSchema,
+  y: zoneCoordSchema,
+  angle: z.number().min(-Math.PI * 4).max(Math.PI * 4).optional(),
+});
+export type ZoneMoveInput = z.infer<typeof zoneMoveInputSchema>;
+
 export interface ZoneDto {
   id: number;
   boardId: number;

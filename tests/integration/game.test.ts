@@ -1172,3 +1172,28 @@ describe("zones", () => {
     expect(state.zones).toEqual([]);
   });
 });
+
+describe("zone move", () => {
+  it("lets the creator and the master reposition a zone", async () => {
+    await createBoard();
+    const dm = await masterCaller();
+    const pc = await playerCaller();
+    const { zone } = await pc.zones.add({
+      shape: "circle", x: 2, y: 2, size: 3, color: "#3366FF", opacity: 0.4,
+    });
+
+    // Чужую зону двигать нельзя.
+    const invite = await dm.invites.create({});
+    const otherUser = await registerUser("other-player", "password-123", undefined, invite.code);
+    const other = (await newContext(otherUser.cookie)).caller;
+    await expectTrpcError(other.zones.move({ id: zone.id, x: 9, y: 9 }), "FORBIDDEN");
+
+    // Своя зона двигается, вместе с направлением.
+    const moved = await pc.zones.move({ id: zone.id, x: 7, y: 8, angle: 1.5 });
+    expect(moved.zone).toMatchObject({ id: zone.id, x: 7, y: 8, angle: 1.5 });
+
+    // Мастер двигает любую.
+    const byMaster = await dm.zones.move({ id: zone.id, x: 1, y: 1 });
+    expect(byMaster.zone).toMatchObject({ x: 1, y: 1 });
+  });
+});

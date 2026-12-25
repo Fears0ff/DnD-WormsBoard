@@ -68,6 +68,8 @@ export const worldEntityFieldsSchema = z.object({
   parentId: idSchema.nullable().default(null),
   factionId: idSchema.nullable().default(null),
   name: nameSchema,
+  /** Короткое описание для превью-карточек. */
+  summary: z.string().trim().max(500).default(""),
   description: descriptionSchema.default(""),
   race: shortText.default(""),
   role: shortText.default(""),
@@ -94,6 +96,7 @@ export const worldEntityUpdateInputSchema = z.object({
   parentId: idSchema.nullable().optional(),
   factionId: idSchema.nullable().optional(),
   name: nameSchema.optional(),
+  summary: z.string().trim().max(500).optional(),
   description: descriptionSchema.optional(),
   race: shortText.optional(),
   role: shortText.optional(),
@@ -178,6 +181,8 @@ export interface WorldEntityDto {
   authorId: number;
   authorName: string;
   name: string;
+  /** Короткое описание для превью; полный текст — в description. */
+  summary: string;
   description: string;
   race: string;
   role: string;

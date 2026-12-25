@@ -18,6 +18,7 @@ import {
   tokensClearInputSchema,
   zoneCreateInputSchema,
   zoneIdInputSchema,
+  zoneMoveInputSchema,
 } from "../../contracts/game";
 import { getDb } from "../../db/connection";
 import {
@@ -29,6 +30,7 @@ import {
   createCampaign,
   getGameState,
   moveToken,
+  moveZone,
   removeBoard,
   removeCampaign,
   removeToken,
@@ -176,6 +178,11 @@ export const zonesRouter = createRouter({
   remove: authedProcedure.input(zoneIdInputSchema).mutation(({ ctx, input }) => {
     const { value, revision } = removeZone(getDb(), ctx.user, input.id);
     return { ...value, revision };
+  }),
+
+  move: authedProcedure.input(zoneMoveInputSchema).mutation(({ ctx, input }) => {
+    const { value, revision } = moveZone(getDb(), ctx.user, input);
+    return { zone: value, revision };
   }),
 });
 
