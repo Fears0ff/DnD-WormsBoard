@@ -166,9 +166,13 @@
 .wbc-grid { display: grid; gap: 9px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 245px), 1fr)); }
 .wbc > .wbc-grid { margin-top: 10px; }
 .wbc details .wbc-grid { padding: 0 12px 12px; }
-.wbc-row { display: flex; align-items: center; gap: 8px; width: 100%; height: 58px; min-width: 0; padding: 8px 11px; text-align: left; color: #eee; background: #16213e; border: 1px solid transparent; border-radius: 9px; cursor: pointer; }
+.wbc-row { display: flex; align-items: center; width: 100%; height: 58px; min-width: 0; background: #16213e; border: 1px solid transparent; border-radius: 9px; }
 .wbc-row:hover { border-color: #4b6fa0; }
-.wbc-row[aria-current="true"] { background: #2a3f66; border-color: #4b6fa0; }
+.wbc-row:has([aria-current="true"]) { background: #2a3f66; border-color: #4b6fa0; }
+.wbc-row-main { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 100%; padding: 8px 4px 8px 11px; text-align: left; color: #eee; border: 0; border-radius: 9px; background: transparent; cursor: pointer; }
+.wbc-row .wbc-star { opacity: 0; }
+.wbc-row:hover .wbc-star, .wbc-row:focus-within .wbc-star { opacity: 1; }
+@media (hover: none) { .wbc-row .wbc-star { opacity: .55; } }
 .wbc-row span { min-width: 0; flex: 1; }
 .wbc-row strong { display: block; font-size: .9rem; color: #d4e2ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wbc-row small { display: block; color: #aab8d8; font-size: .75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

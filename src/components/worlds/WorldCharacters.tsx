@@ -293,21 +293,23 @@ export function CharacterBrowser({ worldId, userId, items, onSelect }: WorldChar
       mode === 0 ? (scope[3] ? person.path[3]?.name : undefined) : person.path[2]?.name,
     ].filter(Boolean).join(" · ");
     return (
-      <button
-        key={entity.id}
-        type="button"
-        className="wbc-row"
-        aria-current={mode === 1 && preview === person}
-        onClick={() => (mode === 1 ? setPreviewId(entity.id) : onSelect(entity.id))}
-      >
-        {renderAvatar(entity, person)}
-        <span>
-          <strong>{entity.name}{isPinned ? <Star className="wbc-pin" fill="currentColor" /> : null}</strong>
-          <small>{subtitle}</small>
-          {entity.visibility === "master" ? <small>Только мастеру</small> : null}
-          {entity.reviewStatus !== "published" ? <small>{entity.reviewStatus}</small> : null}
-        </span>
-      </button>
+      <div key={entity.id} className="wbc-row">
+        <button
+          type="button"
+          className="wbc-row-main"
+          aria-current={mode === 1 && preview === person}
+          onClick={() => (mode === 1 ? setPreviewId(entity.id) : onSelect(entity.id))}
+        >
+          {renderAvatar(entity, person)}
+          <span>
+            <strong>{entity.name}{isPinned ? <Star className="wbc-pin" fill="currentColor" /> : null}</strong>
+            <small>{subtitle}</small>
+            {entity.visibility === "master" ? <small>Только мастеру</small> : null}
+            {entity.reviewStatus !== "published" ? <small>{entity.reviewStatus}</small> : null}
+          </span>
+        </button>
+        {renderStar(entity)}
+      </div>
     );
   };
 
