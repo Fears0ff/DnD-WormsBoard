@@ -163,15 +163,15 @@
 .wbc summary { padding: 14px 16px; font-weight: 600; cursor: pointer; }
 .wbc summary small { float: right; color: #aab8d8; font-weight: 400; }
 .wbc summary::marker { color: #7fc9ff; }
-.wbc-grid { display: grid; gap: 9px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); }
+.wbc-grid { display: grid; gap: 9px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 245px), 1fr)); }
 .wbc > .wbc-grid { margin-top: 10px; }
 .wbc details .wbc-grid { padding: 0 12px 12px; }
-.wbc-row { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 8px 11px; text-align: left; color: #eee; background: #16213e; border: 1px solid transparent; border-radius: 9px; cursor: pointer; }
+.wbc-row { display: flex; align-items: center; gap: 8px; width: 100%; height: 58px; min-width: 0; padding: 8px 11px; text-align: left; color: #eee; background: #16213e; border: 1px solid transparent; border-radius: 9px; cursor: pointer; }
 .wbc-row:hover { border-color: #4b6fa0; }
 .wbc-row[aria-current="true"] { background: #2a3f66; border-color: #4b6fa0; }
 .wbc-row span { min-width: 0; flex: 1; }
-.wbc-row strong { display: block; font-size: .9rem; color: #d4e2ff; }
-.wbc-row small { display: block; color: #aab8d8; font-size: .75rem; }
+.wbc-row strong { display: block; font-size: .9rem; color: #d4e2ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wbc-row small { display: block; color: #aab8d8; font-size: .75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wbc-row i, .wbc-row img, .wbc-card i, .wbc-card img, .wbc-tile i, .wbc-tile img { display: grid; place-items: center; flex: none; border-radius: 50%; object-fit: cover; font-style: normal; font-family: Georgia, serif; background: color-mix(in srgb, var(--ink, #2a3f66) 18%, #16213e); border: 1px solid color-mix(in srgb, var(--ink, #2a3f66) 45%, #16213e); color: var(--ink, #d4e2ff); }
 .wbc-row i, .wbc-row img { width: 38px; height: 38px; font-size: 15px; }
 .wbc-card i, .wbc-card img, .wbc-tile i, .wbc-tile img { width: 60px; height: 60px; font-size: 22px; }
