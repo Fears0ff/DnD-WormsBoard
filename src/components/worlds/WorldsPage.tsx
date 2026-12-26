@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { WorldCharacters } from "./WorldCharacters";
 import { WorldEntityDialog } from "./WorldEntityDialog";
 import { WorldPermissionsDialog } from "./WorldPermissionsDialog";
 import { WorldWikiImportDialog } from "./WorldWikiImportDialog";
@@ -96,6 +97,9 @@ function WorldBrowser({ world, me }: { world: WorldDto; me: UserDto }) {
 
   const selected = details?.entity ?? null;
   const children = details?.related.filter((entity) => locationTypes.has(entity.type)) ?? [];
+  const detailsContent = detailsQuery.isLoading ? <div className="wiki-loading"><Loader2 className="animate-spin" /> Загрузка записи…</div>
+    : detailsQuery.isError || !details ? <div className="wiki-loading"><p>{trpcErrorMessage(detailsQuery.error, "Запись недоступна")}</p><Button className="mt-4" onClick={() => void detailsQuery.refetch()}>Повторить</Button></div>
+    : <div className="wiki-detail"><EntityDetails details={details} me={me} onEdit={() => setEditor({ type: details.entity.type, entity: details.entity })} onDeleted={() => setSelectedId(null)} /></div>;
 
   return <>
     <div className="wiki-subheader">
@@ -130,16 +134,25 @@ function WorldBrowser({ world, me }: { world: WorldDto; me: UserDto }) {
             <span>{page === "home" ? "Территории" : page === "characters" ? "Персонажи" : page === "factions" ? "Фракции" : "Ревью"}</span>
           )}
         </div>
-        <div className="wiki-search-wrap"><Search /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={selected ? `Поиск в «${selected.name}»…` : "Поиск по миру…"} /></div>
-        {search.trim() ? (
-          // Поиск всегда активен: при открытой записи ищет только в её потомках.
-          <EntityCards key={`search-${page}-${selectedId ?? 0}`} worldId={world.id} page={page} search={search} scopeId={page === "home" ? selectedId : null} onSelect={(id) => { setSelectedId(id); setSearch(""); }} />
-        ) : selectedId !== null ? (
-          detailsQuery.isLoading ? <div className="wiki-loading"><Loader2 className="animate-spin" /> Загрузка записи…</div>
-            : detailsQuery.isError || !details ? <div className="wiki-loading"><p>{trpcErrorMessage(detailsQuery.error, "Запись недоступна")}</p><Button className="mt-4" onClick={() => void detailsQuery.refetch()}>Повторить</Button></div>
-            : <div className="wiki-detail"><EntityDetails details={details} me={me} onEdit={() => setEditor({ type: details.entity.type, entity: details.entity })} onDeleted={() => setSelectedId(null)} /></div>
+        {page === "characters" ? (
+          // Вкладка «Персонажи» — справочник со своими фильтрами; при открытой
+          // записи остаётся смонтированным (скрыт), чтобы сохранить фильтры.
+          <>
+            <div hidden={selectedId !== null}><WorldCharacters key={`${world.id}:${me.id}`} worldId={world.id} userId={me.id} onSelect={setSelectedId} /></div>
+            {selectedId !== null ? detailsContent : null}
+          </>
         ) : (
-          <EntityCards key={page} worldId={world.id} page={page} search="" onSelect={setSelectedId} />
+          <>
+            <div className="wiki-search-wrap"><Search /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={selected ? `Поиск в «${selected.name}»…` : "Поиск по миру…"} /></div>
+            {search.trim() ? (
+              // Поиск всегда активен: при открытой записи ищет только в её потомках.
+              <EntityCards key={`search-${page}-${selectedId ?? 0}`} worldId={world.id} page={page} search={search} scopeId={page === "home" ? selectedId : null} onSelect={(id) => { setSelectedId(id); setSearch(""); }} />
+            ) : selectedId !== null ? (
+              detailsContent
+            ) : (
+              <EntityCards key={page} worldId={world.id} page={page} search="" onSelect={setSelectedId} />
+            )}
+          </>
         )}
         {selected && !search.trim() && locationTypes.has(selected.type) && children.length ? <div className="wiki-children"><h3>Связанные локации</h3><EntityCardGrid entities={children} cardList={false} onSelect={setSelectedId} /></div> : null}
       </main>

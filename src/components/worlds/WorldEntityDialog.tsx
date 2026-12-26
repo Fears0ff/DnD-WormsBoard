@@ -18,7 +18,7 @@ import { invalidateWorlds, WORLD_TYPE_LABELS } from "./WorldsDialog";
 
 const locations = new Set<WorldEntityType>(["territory", "region", "city", "place"]);
 const allowedParents: Partial<Record<WorldEntityType, WorldEntityType[]>> = {
-  region: ["territory"], city: ["region"], place: ["city"], character: ["city", "place"], event: ["city", "place"],
+  region: ["territory"], city: ["region"], place: ["city", "region"], character: ["city", "place"], event: ["city", "place"],
 };
 
 /** Уровни географии от корня вниз — основа каскадного выбора локации. */

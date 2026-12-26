@@ -285,7 +285,7 @@ function validateRelations(db: DbHandle, user: UserRow, input: {
   const parent = input.parentId ? requireVisibleEntity(db, input.parentId, user) : null;
   if (parent && parent.worldId !== input.worldId) throw new TRPCError({ code: "BAD_REQUEST", message: "Локация принадлежит другому миру" });
   const expectedParent: Partial<Record<WorldEntityRow["type"], string[]>> = {
-    region: ["territory"], city: ["region"], place: ["city"], character: ["city", "place"], event: ["city", "place"],
+    region: ["territory"], city: ["region"], place: ["city", "region"], character: ["city", "place"], event: ["city", "place"],
   };
   if (input.type === "territory" || input.type === "faction") {
     if (input.parentId) throw new TRPCError({ code: "BAD_REQUEST", message: "У этой записи не может быть родительской локации" });
@@ -852,7 +852,8 @@ export async function importWorldWiki(
         for (const item of data[key]) {
           const name = item.name ?? item.title ?? "Без названия";
           const parentOldId = type === "region" ? item.territoryId : type === "city" ? item.regionId
-            : type === "place" || type === "character" || type === "event" ? item.placeId || item.cityId : undefined;
+            : type === "place" ? item.placeId || item.cityId || item.regionId
+            : type === "character" || type === "event" ? item.placeId || item.cityId : undefined;
           const parentId = parentOldId ? ids.get(parentOldId) : undefined;
           if (parentOldId && parentId === undefined) {
             throw new TRPCError({ code: "BAD_REQUEST", message: `Не найдена родительская запись для «${name}»` });
@@ -1006,6 +1007,7 @@ export async function exportWorldWiki(
     if (row.type === "city") record.regionId = parent ? externalIdOf(parent) : undefined;
     if (row.type === "place" || row.type === "character" || row.type === "event") {
       if (parent?.type === "place") record.placeId = externalIdOf(parent);
+      else if (parent?.type === "region") record.regionId = externalIdOf(parent);
       else if (parent) record.cityId = externalIdOf(parent);
       else record.placeId = null;
     }
