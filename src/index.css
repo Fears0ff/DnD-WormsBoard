@@ -171,7 +171,7 @@
 .wbc-row:has([aria-current="true"]) { background: #2a3f66; border-color: #4b6fa0; }
 .wbc-row-main { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 100%; padding: 8px 4px 8px 11px; text-align: left; color: #eee; border: 0; border-radius: 9px; background: transparent; cursor: pointer; }
 .wbc-row .wbc-star { opacity: 0; }
-.wbc-row:hover .wbc-star, .wbc-row:focus-within .wbc-star { opacity: 1; }
+.wbc-row:hover .wbc-star, .wbc-row:has(.wbc-star:focus-visible) .wbc-star { opacity: 1; }
 @media (hover: none) { .wbc-row .wbc-star { opacity: .55; } }
 .wbc-row span { min-width: 0; flex: 1; }
 .wbc-row strong { display: block; font-size: .9rem; color: #d4e2ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
