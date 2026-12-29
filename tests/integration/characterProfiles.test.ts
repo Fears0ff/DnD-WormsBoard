@@ -477,4 +477,79 @@ describe("character profiles", () => {
       teardownTempDb(db);
     }
   });
+
+  it("каталог: фильтры локаций и фракций учитывают дополнительные связи и права", async () => {
+    const db = useTempDb();
+    try {
+      const master = await registerUser("master");
+      const { caller } = await newContext(master.cookie);
+      const world = await caller.worlds.create({ name: "Мир", comment: "", chronologyName: "Хроника", zeroYearName: "Начало" });
+      const territory = await caller.worlds.createEntity({ worldId: world.id, type: "territory", name: "Край" });
+      const region = await caller.worlds.createEntity({ worldId: world.id, type: "region", name: "Холмы", parentId: territory.id });
+      const city = await caller.worlds.createEntity({ worldId: world.id, type: "city", name: "Город", parentId: region.id });
+      const otherCity = await caller.worlds.createEntity({ worldId: world.id, type: "city", name: "Посад", parentId: region.id });
+      const factionA = await caller.worlds.createEntity({ worldId: world.id, type: "faction", name: "Орден" });
+      const factionB = await caller.worlds.createEntity({ worldId: world.id, type: "faction", name: "Тень" });
+
+      const first = await caller.worlds.createEntity({
+        worldId: world.id, type: "character", name: "Первый", parentId: city.id,
+        characterProfile: {
+          locations: [{ locationId: otherCity.id, note: "", visibility: "all" }],
+          factions: [{ factionId: factionA.id, role: "", former: false, visibility: "all" }],
+        },
+      });
+      const second = await caller.worlds.createEntity({
+        worldId: world.id, type: "character", name: "Второй", parentId: otherCity.id,
+        characterProfile: { factions: [{ factionId: factionB.id, role: "", former: true, visibility: "master" }] },
+      });
+      const third = await caller.worlds.createEntity({ worldId: world.id, type: "character", name: "Третий" });
+      const legacy = await caller.worlds.createEntity({ worldId: world.id, type: "character", name: "Ветеран", factionId: factionA.id });
+
+      const invite = await caller.invites.create({});
+      const player = await registerUser("player", "password-123", undefined, invite.code);
+      const { caller: playerCaller } = await newContext(player.cookie);
+      const names = (result: { items: { name: string }[] }) => result.items.map((item) => item.name).sort();
+      const list = (who: typeof caller, filter: Record<string, unknown>) =>
+        who.worlds.listEntities({ worldId: world.id, types: ["character"], page: 1, limit: 50, ...filter });
+
+      // Локация: точная, по предкам и по дополнительной связи.
+      expect(names(await list(caller, { characterLocationId: city.id }))).toEqual(["Первый"]);
+      expect(names(await list(caller, { characterLocationId: region.id }))).toEqual(["Второй", "Первый"]);
+      expect(names(await list(caller, { characterLocationId: otherCity.id }))).toEqual(["Второй", "Первый"]);
+      expect(names(await list(caller, { characterLocationId: null }))).toEqual(["Ветеран", "Третий"]);
+
+      // Фракция: бывшие и старое одиночное поле учитываются.
+      expect(names(await list(caller, { characterFactionId: factionA.id }))).toEqual(["Ветеран", "Первый"]);
+      expect(names(await list(caller, { characterFactionId: factionB.id }))).toEqual(["Второй"]);
+      expect(names(await list(caller, { characterFactionId: null }))).toEqual(["Третий"]);
+      // Игроку мастерское членство недоступно: «Второй» для него без фракции.
+      expect(names(await list(playerCaller, { characterFactionId: factionB.id }))).toEqual([]);
+      expect(names(await list(playerCaller, { characterFactionId: null }))).toEqual(["Второй", "Третий"]);
+
+      // Группы: счётчики совпадают со страницами групп.
+      const locationGroups = await caller.worlds.characterGroups({ worldId: world.id, groupBy: "location" });
+      expect(locationGroups).toEqual([
+        { id: 0, name: "Без локации", count: 2, kind: "none" },
+        { id: city.id, name: "Город", count: 1, kind: "location" },
+        { id: otherCity.id, name: "Посад", count: 1, kind: "location" },
+      ]);
+      const factionGroups = await caller.worlds.characterGroups({ worldId: world.id, groupBy: "faction" });
+      expect(factionGroups).toEqual([
+        { id: 0, name: "Без фракции", count: 1, kind: "none" },
+        { id: factionA.id, name: "Орден", count: 2, kind: "faction" },
+        { id: factionB.id, name: "Тень", count: 1, kind: "faction" },
+      ]);
+      const playerFactionGroups = await playerCaller.worlds.characterGroups({ worldId: world.id, groupBy: "faction" });
+      expect(playerFactionGroups).toEqual([
+        { id: 0, name: "Без фракции", count: 2, kind: "none" },
+        { id: factionA.id, name: "Орден", count: 2, kind: "faction" },
+      ]);
+
+      // Точная выборка по id (закреплённые).
+      expect(names(await list(caller, { ids: [first.id, third.id] }))).toEqual(["Первый", "Третий"]);
+      expect(names(await list(caller, { ids: [second.id, legacy.id] }))).toEqual(["Ветеран", "Второй"]);
+    } finally {
+      teardownTempDb(db);
+    }
+  });
 });

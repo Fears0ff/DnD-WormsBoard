@@ -1,6 +1,7 @@
 import { authedProcedure, createRouter, masterProcedure } from "../middleware";
 import {
   worldApproveInputSchema,
+  worldCharacterGroupsInputSchema,
   worldCreateInputSchema,
   worldEntityCreateInputSchema,
   worldEntityIdInputSchema,
@@ -25,6 +26,7 @@ import {
   getWorldEntityDetails,
   getWorldMeta,
   importWorldWiki,
+  listCharacterGroups,
   listWorldEntities,
   listWorldOptions,
   listWorlds,
@@ -49,6 +51,7 @@ export const worldsRouter = createRouter({
   list: authedProcedure.query(({ ctx }) => listWorlds(getDb(), ctx.user)),
   getMeta: authedProcedure.input(worldIdInputSchema).query(({ ctx, input }) => getWorldMeta(getDb(), ctx.user, input.id)),
   listEntities: authedProcedure.input(worldEntityListInputSchema).query(({ ctx, input }) => listWorldEntities(getDb(), ctx.user, input)),
+  characterGroups: authedProcedure.input(worldCharacterGroupsInputSchema).query(({ ctx, input }) => listCharacterGroups(getDb(), ctx.user, input)),
   getEntity: authedProcedure.input(worldEntityIdInputSchema).query(({ ctx, input }) => getWorldEntityDetails(getDb(), ctx.user, input.id)),
   listOptions: authedProcedure.input(worldOptionsInputSchema).query(({ ctx, input }) => listWorldOptions(getDb(), ctx.user, input)),
   create: masterProcedure.input(worldCreateInputSchema).mutation(({ ctx, input }) => createWorld(getDb(), ctx.user, input)),

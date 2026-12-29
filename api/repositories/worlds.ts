@@ -82,11 +82,19 @@ export interface WorldEntityPageFilter {
   factionId?: number | null;
   /** Записи, чья цепочка родителей содержит эту локацию. */
   locationId?: number;
+  /** Каталог персонажей: основная или дополнительная открытая локация (с предками). */
+  characterLocationId?: number | null;
+  /** Каталог персонажей: членство во фракции, включая бывшие и старое поле. */
+  characterFactionId?: number | null;
+  /** Точная выборка по id. */
+  ids?: number[];
   reviewStatus?: WorldReviewStatus;
   /** Регистронезависимая подстрока по name/description/race/role. */
   search?: string;
   /** Искать по открытому тексту (игрок): без скрытых полей и псевдонимов мастера. */
   openSearchOnly?: boolean;
+  /** Учитывать только открытые связи персонажей (игрок); мастер видит все. */
+  openLinksOnly?: boolean;
   /** Дополнительное условие видимости, добавляемое сервисом. */
   visibility?: SQL;
   sort: "name" | "date";
@@ -129,6 +137,46 @@ function pageConditions(filter: WorldEntityPageFilter): SQL[] {
   if (search) {
     const column = filter.openSearchOnly ? worldEntities.searchOpenLower : worldEntities.searchLower;
     conditions.push(sql`${column} LIKE '%' || ${escapeLike(search.toLowerCase())} || '%' ESCAPE '\\'`);
+  }
+  if (filter.ids?.length) conditions.push(inArray(worldEntities.id, filter.ids));
+  // Каталог персонажей: мастеру видны все связи, игроку — только открытые.
+  const openLinks = filter.openLinksOnly ? sql`AND link.visibility = 'all'` : sql``;
+  if (filter.characterLocationId === null) {
+    conditions.push(isNull(worldEntities.parentId));
+    conditions.push(sql`NOT EXISTS (
+      SELECT 1 FROM world_character_locations link
+      WHERE link.character_id = ${worldEntities.id} ${openLinks}
+    )`);
+  } else if (filter.characterLocationId !== undefined) {
+    // Основная локация или дополнительная связь в поддереве заданной.
+    conditions.push(sql`(EXISTS (
+      WITH RECURSIVE subtree(id) AS (
+        SELECT ${filter.characterLocationId}
+        UNION
+        SELECT child.id FROM world_entities child JOIN subtree ON child.parent_id = subtree.id
+      )
+      SELECT 1 FROM subtree WHERE subtree.id = ${worldEntities.parentId}
+    ) OR EXISTS (
+      WITH RECURSIVE subtree(id) AS (
+        SELECT ${filter.characterLocationId}
+        UNION
+        SELECT child.id FROM world_entities child JOIN subtree ON child.parent_id = subtree.id
+      )
+      SELECT 1 FROM world_character_locations link JOIN subtree ON link.location_id = subtree.id
+      WHERE link.character_id = ${worldEntities.id} ${openLinks}
+    ))`);
+  }
+  if (filter.characterFactionId === null) {
+    conditions.push(isNull(worldEntities.factionId));
+    conditions.push(sql`NOT EXISTS (
+      SELECT 1 FROM world_character_factions link
+      WHERE link.character_id = ${worldEntities.id} ${openLinks}
+    )`);
+  } else if (filter.characterFactionId !== undefined) {
+    conditions.push(sql`(${worldEntities.factionId} = ${filter.characterFactionId} OR EXISTS (
+      SELECT 1 FROM world_character_factions link
+      WHERE link.character_id = ${worldEntities.id} AND link.faction_id = ${filter.characterFactionId} ${openLinks}
+    ))`);
   }
   return conditions;
 }

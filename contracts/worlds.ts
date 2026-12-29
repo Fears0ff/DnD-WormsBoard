@@ -51,6 +51,18 @@ export const worldEntityListInputSchema = z.object({
   factionId: idSchema.nullable().optional(),
   /** Записи, в чьей цепочке родителей встречается эта локация. */
   locationId: idSchema.optional(),
+  /**
+   * Каталог персонажей: локация среди основной и дополнительных открытых
+   * связей (с учётом предков); null — без видимых локационных связей.
+   */
+  characterLocationId: idSchema.nullable().optional(),
+  /**
+   * Каталог персонажей: членство во фракции (включая бывшие, старое
+   * одиночное поле тоже учитывается); null — без видимых членств.
+   */
+  characterFactionId: idSchema.nullable().optional(),
+  /** Точная выборка по id (закреплённые карточки сессии). */
+  ids: z.array(idSchema).max(500).optional(),
   reviewStatus: z.enum(["draft", "review", "rejected", "published"]).optional(),
   /** name — по имени; date — хронология событий (эра, год). */
   sort: z.enum(["name", "date"]).default("name"),
@@ -58,6 +70,22 @@ export const worldEntityListInputSchema = z.object({
   limit: z.number().int().min(1).max(WORLD_ENTITY_PAGE_MAX_LIMIT).default(50),
 });
 export type WorldEntityListInput = z.infer<typeof worldEntityListInputSchema>;
+
+export const worldCharacterGroupsInputSchema = z.object({
+  worldId: idSchema,
+  groupBy: z.enum(["location", "faction"]),
+  /** Тот же поиск, что в listEntities: группы и счётчики учитывают его. */
+  search: z.string().trim().max(200).optional(),
+});
+export type WorldCharacterGroupsInput = z.infer<typeof worldCharacterGroupsInputSchema>;
+
+/** Группа каталога персонажей; id 0 — «без локации/фракции». */
+export interface WorldCharacterGroupDto {
+  id: number;
+  name: string;
+  count: number;
+  kind: "location" | "faction" | "none";
+}
 
 export const worldEntityIdInputSchema = z.object({ id: idSchema });
 

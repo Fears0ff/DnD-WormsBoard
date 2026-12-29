@@ -10,6 +10,8 @@ import type {
   WorldEntityDto,
   WorldEntityListInput,
   WorldEntityListResultDto,
+  WorldCharacterGroupDto,
+  WorldCharacterGroupsInput,
   WorldEntityReferenceDto,
   WorldEntityUpdateInput,
   WorldMetaDto,
@@ -398,6 +400,9 @@ export function listWorldEntities(
     parentId: input.parentId,
     factionId: input.factionId,
     locationId: input.locationId,
+    characterLocationId: input.characterLocationId,
+    characterFactionId: input.characterFactionId,
+    ids: input.ids,
     reviewStatus: input.reviewStatus,
     search: input.search,
     sort: input.sort,
@@ -405,6 +410,7 @@ export function listWorldEntities(
     limit: input.limit,
     visibility: visibilityCondition(user),
     openSearchOnly: user.gameRole !== "master",
+    openLinksOnly: user.gameRole !== "master",
   });
   const assembler = EntityDtoAssembler.forRows(db, user, rows);
   return { items: rows.map((row) => assembler.toDto(row)), total, page: input.page, limit: input.limit };
@@ -582,6 +588,73 @@ function copyCharacterProfile(db: DbHandle, fromId: number, toId: number): void 
   replaceCharacterEventRows(db, toId, listCharacterEventRows(db, fromId).map((row) => ({
     eventId: row.eventId, note: row.note, visibility: row.visibility,
   })));
+}
+
+/**
+ * Группы каталога персонажей с серверными счётчиками: каждый счётчик — тот же
+ * предикат, что у страницы группы в listEntities, поэтому «N в группе» и
+ * выдача всегда совпадают. Пустые группы не возвращаются.
+ */
+export function listCharacterGroups(
+  db: DbHandle,
+  user: UserRow,
+  input: WorldCharacterGroupsInput,
+): WorldCharacterGroupDto[] {
+  requireWorld(db, input.worldId);
+  const openOnly = user.gameRole !== "master";
+  const visibility = visibilityCondition(user);
+  const countOf = (filter: Partial<Parameters<typeof listWorldEntityPage>[1]>): number =>
+    listWorldEntityPage(db, {
+      worldId: input.worldId,
+      types: ["character"],
+      search: input.search,
+      sort: "name",
+      page: 1,
+      limit: 1,
+      visibility,
+      openSearchOnly: openOnly,
+      openLinksOnly: openOnly,
+      ...filter,
+    }).total;
+  const byName = (a: WorldCharacterGroupDto, b: WorldCharacterGroupDto) => a.name.localeCompare(b.name, "ru");
+
+  if (input.groupBy === "faction") {
+    const factions = listWorldEntityOptions(db, { worldId: input.worldId, types: ["faction"], visibility });
+    const groups: WorldCharacterGroupDto[] = factions
+      .map((faction) => ({ id: faction.id, name: faction.name, count: countOf({ characterFactionId: faction.id }), kind: "faction" as const }))
+      .filter((group) => group.count > 0);
+    const none = countOf({ characterFactionId: null });
+    if (none > 0) groups.push({ id: 0, name: "Без фракции", count: none, kind: "none" });
+    return groups.sort(byName);
+  }
+
+  // Локационные группы — по основной локации (родителю записи). Страница
+  // группы использует точный фильтр parentId, счётчик повторяет его.
+  const parentConditions: SQL[] = [
+    eq(worldEntitiesTable.worldId, input.worldId),
+    eq(worldEntitiesTable.type, "character"),
+  ];
+  if (visibility) parentConditions.push(visibility);
+  const parentIds = [...new Set(
+    db.select({ parentId: worldEntitiesTable.parentId }).from(worldEntitiesTable)
+      .where(and(...parentConditions))
+      .groupBy(worldEntitiesTable.parentId)
+      .all()
+      .map((row) => row.parentId)
+      .filter((id): id is number => id !== null),
+  )];
+  const groups: WorldCharacterGroupDto[] = [];
+  for (const parentId of parentIds) {
+    const parent = findWorldEntity(db, parentId);
+    // Невидимый родитель не образует группу и не раскрывает имя; такие
+    // персонажи находятся общим поиском, но в группы не попадают.
+    if (!parent || !isVisible(parent, user)) continue;
+    const count = countOf({ parentId });
+    if (count > 0) groups.push({ id: parent.id, name: parent.name, count, kind: "location" });
+  }
+  const none = countOf({ parentId: null });
+  if (none > 0) groups.push({ id: 0, name: "Без локации", count: none, kind: "none" });
+  return groups.sort(byName);
 }
 
 export function getWorldEntityDetails(
