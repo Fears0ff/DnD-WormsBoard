@@ -74,6 +74,7 @@ import {
 import { findUserById } from "../repositories/users";
 import { findMediaAsset, isMediaVisible } from "../repositories/media";
 import { projectWorldCharacterCard } from "./worldCharacterCardProjection";
+import { characterHiddenFields } from "../../contracts/worldCharacterProfiles";
 import type {
   CharacterHiddenField,
   WorldCharacterCardDto,
@@ -1002,11 +1003,37 @@ export function removeWorldPermission(db: AppDatabase, user: UserRow, id: number
   return { removedId: id };
 }
 
+/** Ссылка карточки персонажа в Wiki-архиве: внешний id цели + masterOnly. */
+interface WikiProfileLink {
+  id: string;
+  note?: string;
+  role?: string;
+  former?: boolean;
+  label?: string;
+  reverseLabel?: string;
+  masterOnly?: boolean;
+}
+/** Карточка персонажа версии 1: ссылки — стабильные внешние id, не числовые. */
+interface WikiCharacterProfile {
+  aliases?: string;
+  gender?: string;
+  age?: string;
+  appearance?: string;
+  personality?: string;
+  masterNotes?: string;
+  hiddenFields?: string[];
+  locations?: WikiProfileLink[];
+  factions?: WikiProfileLink[];
+  events?: WikiProfileLink[];
+  relationships?: WikiProfileLink[];
+}
 interface WikiRecord {
   id: string; name?: string; title?: string; summary?: string; description?: string; masterOnly?: boolean;
   territoryId?: string; regionId?: string; cityId?: string; placeId?: string | null;
   faction?: string | null; race?: string; role?: string; status?: string;
   day?: string; month?: string; year?: string; era?: string; characterIds?: string[];
+  characterProfileVersion?: number;
+  characterProfile?: WikiCharacterProfile;
 }
 interface WikiData {
   territories: WikiRecord[]; regions: WikiRecord[]; cities: WikiRecord[]; places: WikiRecord[];
@@ -1242,6 +1269,61 @@ export async function importWorldWiki(
           }
         }
       }
+      // Второй проход: карточки персонажей. Все записи уже созданы или
+      // сопоставлены, поэтому внешние id ссылок разрешаются в числовые.
+      for (const item of data.characters) {
+        const profile = item.characterProfile;
+        if (!profile) continue;
+        if (item.characterProfileVersion !== 1) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Неподдерживаемая версия карточки персонажа" });
+        }
+        const characterId = ids.get(item.id);
+        if (characterId === undefined) continue;
+        const name = item.name ?? item.title ?? "Без названия";
+        const linkId = (externalId: string): number => {
+          const resolved = ids.get(externalId);
+          if (resolved === undefined) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: `Не найдена цель связи карточки «${name}»` });
+          }
+          return resolved;
+        };
+        const invalidHidden = (profile.hiddenFields ?? [])
+          .filter((field) => !characterHiddenFields.includes(field as CharacterHiddenField));
+        if (invalidHidden.length) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Неверные скрытые поля карточки «${name}»: ${invalidHidden.join(", ")}`,
+          });
+        }
+        saveCharacterProfile(tx, user, input.worldId, characterId, {
+          aliases: profile.aliases ?? "",
+          gender: profile.gender ?? "",
+          age: profile.age ?? "",
+          appearance: profile.appearance ?? "",
+          personality: profile.personality ?? "",
+          masterNotes: profile.masterNotes ?? "",
+          hiddenFields: (profile.hiddenFields ?? []) as CharacterHiddenField[],
+          locations: (profile.locations ?? []).map((link) => ({
+            locationId: linkId(link.id), note: link.note ?? "", visibility: link.masterOnly ? "master" : "all",
+          })),
+          factions: (profile.factions ?? []).map((link) => ({
+            factionId: linkId(link.id), role: link.role ?? "", former: link.former ?? false,
+            visibility: link.masterOnly ? "master" : "all",
+          })),
+          events: (profile.events ?? []).map((link) => ({
+            eventId: linkId(link.id), note: link.note ?? "", visibility: link.masterOnly ? "master" : "all",
+          })),
+          // Пары принадлежат стороне, которая их записала: отсутствие ключа
+          // не трогает чужие связи, явный список заменяет свои.
+          ...(profile.relationships === undefined ? {} : {
+            relationships: profile.relationships.map((link) => ({
+              characterId: linkId(link.id), label: link.label ?? "", reverseLabel: link.reverseLabel ?? "",
+              visibility: link.masterOnly ? "master" : "all",
+            })),
+          }),
+        });
+        refreshCharacterSearchText(tx, characterId);
+      }
       return {
         worldId: input.worldId,
         imported,
@@ -1262,6 +1344,70 @@ export async function importWorldWiki(
  * Экспорт мира в ZIP-архив формата Wiki (data.js + imagePaths.js + images/*) —
  * обратная операция к importWorldWiki: архив можно править и импортировать обратно.
  */
+/**
+ * Карточка персонажа для Wiki-архива (версия 1): ссылки — внешние id целей,
+ * пометка видимости — masterOnly. Пара связей пишется один раз, со стороны
+ * leftCharacterId. undefined — профиля нет, запись остаётся компактной.
+ */
+function wikiCharacterProfile(
+  db: DbHandle,
+  row: WorldEntityRow,
+  rowById: Map<number, WorldEntityRow>,
+  externalIdOf: (row: WorldEntityRow) => string,
+): WikiCharacterProfile | undefined {
+  const profile = getCharacterProfileRow(db, row.id);
+  const hidden = listCharacterHiddenFields(db, row.id);
+  const locations = listCharacterLocationRows(db, row.id);
+  const factions = listCharacterFactionRows(db, row.id);
+  const events = listCharacterEventRows(db, row.id);
+  const relationships = listCharacterRelationshipRows(db, row.id)
+    .filter((link) => link.leftCharacterId === row.id);
+  const hasText = Boolean(profile && (
+    profile.aliases || profile.gender || profile.age
+    || profile.appearance || profile.personality || profile.masterNotes
+  ));
+  if (!hasText && !hidden.length && !locations.length && !factions.length && !events.length && !relationships.length) {
+    return undefined;
+  }
+  const collect = <T>(items: Array<T | null>): T[] => items.filter((item): item is T => item !== null);
+  const linkOf = (targetId: number, extra: Omit<WikiProfileLink, "id">): WikiProfileLink | null => {
+    const target = rowById.get(targetId);
+    return target ? { id: externalIdOf(target), ...extra } : null;
+  };
+  const open = (visibility: "all" | "master") => (visibility === "master" ? { masterOnly: true } : {});
+  const result: WikiCharacterProfile = {};
+  if (profile) {
+    if (profile.aliases) result.aliases = profile.aliases;
+    if (profile.gender) result.gender = profile.gender;
+    if (profile.age) result.age = profile.age;
+    if (profile.appearance) result.appearance = profile.appearance;
+    if (profile.personality) result.personality = profile.personality;
+    if (profile.masterNotes) result.masterNotes = profile.masterNotes;
+  }
+  if (hidden.length) result.hiddenFields = hidden;
+  const locationLinks = collect(locations.map((link) => linkOf(link.locationId, {
+    ...(link.note ? { note: link.note } : {}), ...open(link.visibility),
+  })));
+  if (locationLinks.length) result.locations = locationLinks;
+  const factionLinks = collect(factions.map((link) => linkOf(link.factionId, {
+    ...(link.role ? { role: link.role } : {}),
+    ...(link.former ? { former: true } : {}),
+    ...open(link.visibility),
+  })));
+  if (factionLinks.length) result.factions = factionLinks;
+  const eventLinks = collect(events.map((link) => linkOf(link.eventId, {
+    ...(link.note ? { note: link.note } : {}), ...open(link.visibility),
+  })));
+  if (eventLinks.length) result.events = eventLinks;
+  const relationshipLinks = collect(relationships.map((link) => linkOf(link.rightCharacterId, {
+    ...(link.leftLabel ? { label: link.leftLabel } : {}),
+    ...(link.rightLabel ? { reverseLabel: link.rightLabel } : {}),
+    ...open(link.visibility),
+  })));
+  if (relationshipLinks.length) result.relationships = relationshipLinks;
+  return result;
+}
+
 export async function exportWorldWiki(
   db: AppDatabase,
   user: UserRow,
@@ -1324,6 +1470,11 @@ export async function exportWorldWiki(
       record.race = row.race || undefined;
       record.role = row.role || undefined;
       record.status = row.statusText || undefined;
+      const characterProfile = wikiCharacterProfile(db, row, rowById, externalIdOf);
+      if (characterProfile) {
+        record.characterProfileVersion = 1;
+        record.characterProfile = characterProfile;
+      }
     }
     if (row.type === "event") {
       record.day = row.day || undefined;

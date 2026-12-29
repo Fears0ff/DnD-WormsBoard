@@ -207,6 +207,74 @@ describe("bundled world wiki", () => {
     expect(Object.values(again.imported).reduce((sum, count) => sum + count, 0)).toBe(0);
     expect((await listAll(caller, world.id)).total).toBe(3);
   });
+
+  it("round-trips character profiles through the wiki archive", async () => {
+    const { caller } = await masterCaller();
+    const world = await createWorld(caller, "Прайм");
+    const territory = await caller.worlds.createEntity({ worldId: world.id, type: "territory", name: "Край" });
+    const region = await caller.worlds.createEntity({ worldId: world.id, type: "region", name: "Холмы", parentId: territory.id });
+    const city = await caller.worlds.createEntity({ worldId: world.id, type: "city", name: "Город", parentId: region.id });
+    const faction = await caller.worlds.createEntity({ worldId: world.id, type: "faction", name: "Орден" });
+    const event = await caller.worlds.createEntity({ worldId: world.id, type: "event", name: "Битва" });
+    await caller.worlds.createEntity({ worldId: world.id, type: "character", name: "Союзник" });
+    const character = await caller.worlds.createEntity({
+      worldId: world.id, type: "character", name: "Монах", parentId: city.id,
+    });
+    const allyList = await caller.worlds.listEntities({ worldId: world.id, types: ["character"], search: "Союзник", page: 1, limit: 10 });
+    await caller.worlds.updateEntity({
+      id: character.id, expectedVersion: 1,
+      characterProfile: {
+        aliases: "Отшельник", gender: "Мужской", age: "Около 40 лет",
+        appearance: "Сутулся", personality: "Молчалив", masterNotes: "Тайна",
+        hiddenFields: ["age"],
+        locations: [{ locationId: region.id, note: "Бывает", visibility: "master" }],
+        factions: [{ factionId: faction.id, role: "Адепт", former: true, visibility: "all" }],
+        events: [{ eventId: event.id, note: "Участвовал", visibility: "all" }],
+        relationships: [{ characterId: allyList.items[0].id, label: "Друг", reverseLabel: "Подруга", visibility: "all" }],
+      },
+    });
+
+    const exported = await caller.worlds.exportWiki({ worldId: world.id });
+    const copy = await createWorld(caller, "Копия");
+    const imported = await caller.worlds.importWiki({
+      worldId: copy.id, images: [], archiveBase64: exported.archiveBase64,
+    });
+    expect(imported.imported.characters).toBe(2);
+
+    // Карточка в копии мира собралась из внешних id ссылок.
+    const copyList = await caller.worlds.listEntities({ worldId: copy.id, types: ["character"], search: "Монах", page: 1, limit: 10 });
+    const card = (await caller.worlds.getEntity({ id: copyList.items[0].id })).characterProfile!;
+    expect(card.aliases).toBe("Отшельник");
+    expect(card.masterNotes).toBe("Тайна");
+    expect(card.hiddenFields).toEqual(["age"]);
+    expect(card.locations[0]).toMatchObject({ name: "Холмы", note: "Бывает", visibility: "master" });
+    expect(card.factions[0]).toMatchObject({ name: "Орден", role: "Адепт", former: true });
+    expect(card.events[0]).toMatchObject({ name: "Битва", note: "Участвовал" });
+    expect(card.relationships[0]).toMatchObject({ name: "Союзник", label: "Друг", reverseLabel: "Подруга" });
+    // Пара видна с обеих сторон.
+    const allyCopyList = await caller.worlds.listEntities({ worldId: copy.id, types: ["character"], search: "Союзник", page: 1, limit: 10 });
+    const allyCard = (await caller.worlds.getEntity({ id: allyCopyList.items[0].id })).characterProfile!;
+    expect(allyCard.relationships[0]).toMatchObject({ name: "Монах", label: "Подруга", reverseLabel: "Друг" });
+
+    // Реимпорт в исходный мир: обновление без дубликатов и дублей связей.
+    const again = await caller.worlds.importWiki({
+      worldId: world.id, images: [], archiveBase64: exported.archiveBase64,
+    });
+    expect(again.updated.characters).toBe(2);
+    expect(again.imported.characters).toBe(0);
+    const originCard = (await caller.worlds.getEntity({ id: character.id })).characterProfile!;
+    expect(originCard.aliases).toBe("Отшельник");
+    expect(originCard.relationships).toHaveLength(1);
+
+    // Чужая версия карточки отклоняется.
+    const dataJs = `window.WIKI_DATA = ${JSON.stringify({
+      territories: [], regions: [], cities: [], places: [], factions: [], events: [],
+      characters: [{ id: "c1", name: "Новый", characterProfileVersion: 2, characterProfile: { aliases: "X" } }],
+    })};`;
+    await expectTrpcError(caller.worlds.importWiki({
+      worldId: copy.id, dataJs, imagePathsJs: "window.IMAGE_PATHS = {};", images: [],
+    }), "BAD_REQUEST");
+  });
 });
 
 /** Минимальный ZIP (метод store) для тестов распаковки архива импорта. */
