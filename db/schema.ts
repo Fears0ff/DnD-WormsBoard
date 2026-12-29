@@ -413,8 +413,14 @@ export const worldEntities = sqliteTable(
     /**
      * JS-lower() конкатенация name/description/race/role для
      * регистронезависимого поиска подстроки на стороне SQL.
+     * Мастерский вариант: у персонажей включает и псевдонимы (aliases).
      */
     searchLower: text("search_lower").notNull().default(""),
+    /**
+     * Открытый вариант поискового текста для игроков: без скрытых полей
+     * карточки персонажа. У прочих записей совпадает с search_lower.
+     */
+    searchOpenLower: text("search_open_lower").notNull().default(""),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

@@ -406,4 +406,43 @@ describe("character profiles", () => {
       teardownTempDb(db);
     }
   });
+
+  it("поиск игрока не находит скрытые поля и псевдонимы, мастер — находит", async () => {
+    const db = useTempDb();
+    try {
+      const master = await registerUser("master");
+      const { caller } = await newContext(master.cookie);
+      const world = await caller.worlds.create({ name: "Мир", comment: "", chronologyName: "Хроника", zeroYearName: "Начало" });
+      await caller.worlds.createEntity({
+        worldId: world.id, type: "character", name: "Монах", race: "Эльф", description: "Биография",
+        characterProfile: { aliases: "Отшельник", hiddenFields: ["race", "description"] },
+      });
+      await caller.worlds.createEntity({
+        worldId: world.id, type: "character", name: "Страж",
+        characterProfile: { aliases: "Скрытое имя", hiddenFields: ["aliases"] },
+      });
+
+      const invite = await caller.invites.create({});
+      const player = await registerUser("player", "password-123", undefined, invite.code);
+      const { caller: playerCaller } = await newContext(player.cookie);
+      const search = (who: typeof caller, text: string) =>
+        who.worlds.listEntities({ worldId: world.id, types: ["character"], search: text, page: 1, limit: 50 });
+
+      // Скрытые раса и описание: игрок не находит, мастер находит.
+      expect((await search(playerCaller, "эльф")).total).toBe(0);
+      expect((await search(caller, "эльф")).total).toBe(1);
+      expect((await search(playerCaller, "биография")).total).toBe(0);
+      expect((await search(caller, "биография")).total).toBe(1);
+      // Открытый псевдоним ищется у обоих.
+      expect((await search(playerCaller, "отшельник")).total).toBe(1);
+      expect((await search(caller, "отшельник")).total).toBe(1);
+      // Скрытый псевдоним — только у мастера.
+      expect((await search(playerCaller, "скрытое")).total).toBe(0);
+      expect((await search(caller, "скрытое")).total).toBe(1);
+      // Имя ищется всегда.
+      expect((await search(playerCaller, "монах")).total).toBe(1);
+    } finally {
+      teardownTempDb(db);
+    }
+  });
 });

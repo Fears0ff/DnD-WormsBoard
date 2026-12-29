@@ -6,6 +6,7 @@ import {
   worldCharacterLocations,
   worldCharacterProfiles,
   worldCharacterRelationships,
+  worldEntities,
   worldEventCharacters,
   type WorldCharacterFactionRow,
   type WorldCharacterLocationRow,
@@ -13,7 +14,9 @@ import {
   type WorldCharacterRelationshipRow,
   type WorldEventCharacterRow,
 } from "../../db/schema";
+import { worldEntitySearchLower } from "../../db/searchText";
 import type { WorldVisibility } from "../../contracts/worlds";
+import { findWorldEntity } from "./worlds";
 
 /**
  * Карточка персонажа энциклопедии: профиль, скрытые поля и связи.
@@ -163,4 +166,35 @@ export function deleteRelationshipRow(db: DbHandle, firstId: number, secondId: n
     eq(worldCharacterRelationships.leftCharacterId, Math.min(firstId, secondId)),
     eq(worldCharacterRelationships.rightCharacterId, Math.max(firstId, secondId)),
   )).run();
+}
+
+/* ---------------------------- поисковый текст ---------------------------- */
+
+/**
+ * Пересчитывает поисковый текст персонажа после изменения записи, профиля
+ * или скрытых полей. Мастерский вариант (search_lower) включает всё и
+ * псевдонимы; открытый (search_open_lower) — только нескрытые поля.
+ * Версия и updatedAt записи не трогаются: текст производный.
+ */
+export function refreshCharacterSearchText(db: DbHandle, characterId: number): void {
+  const entity = findWorldEntity(db, characterId);
+  if (!entity || entity.type !== "character") return;
+  const profile = getCharacterProfileRow(db, characterId);
+  const hidden = new Set(listCharacterHiddenFields(db, characterId));
+  const aliases = (profile?.aliases ?? "").toLowerCase();
+  const masterText = [
+    worldEntitySearchLower({ name: entity.name, description: entity.description, race: entity.race, role: entity.role }),
+    aliases,
+  ].filter(Boolean).join(" ");
+  const openText = [
+    worldEntitySearchLower({
+      name: entity.name,
+      description: hidden.has("description") ? "" : entity.description,
+      race: hidden.has("race") ? "" : entity.race,
+      role: hidden.has("role") ? "" : entity.role,
+    }),
+    hidden.has("aliases") ? "" : aliases,
+  ].filter(Boolean).join(" ");
+  db.update(worldEntities).set({ searchLower: masterText, searchOpenLower: openText })
+    .where(eq(worldEntities.id, characterId)).run();
 }

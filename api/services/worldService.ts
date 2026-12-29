@@ -61,6 +61,7 @@ import {
   listCharacterLocationRows,
   listCharacterRelationshipRows,
   listHiddenFieldsFor,
+  refreshCharacterSearchText,
   replaceCharacterEventRows,
   replaceCharacterFactionRows,
   replaceCharacterHiddenFields,
@@ -403,6 +404,7 @@ export function listWorldEntities(
     page: input.page,
     limit: input.limit,
     visibility: visibilityCondition(user),
+    openSearchOnly: user.gameRole !== "master",
   });
   const assembler = EntityDtoAssembler.forRows(db, user, rows);
   return { items: rows.map((row) => assembler.toDto(row)), total, page: input.page, limit: input.limit };
@@ -750,6 +752,7 @@ export function createWorldEntity(
     if (row.type === "event") replaceEventCharacters(tx, row.id, input.characterIds);
     if (row.type === "character" && input.characterProfile) {
       saveCharacterProfile(tx, user, row.worldId, row.id, input.characterProfile);
+      refreshCharacterSearchText(tx, row.id);
     }
     return toEntityDto(tx, row, user);
   });
@@ -814,8 +817,10 @@ export function updateWorldEntity(
     }
     if (input.mapKeys !== undefined) replaceMapKeys(tx, updated.id, locationTypes.has(updated.type) ? input.mapKeys : []);
     if (input.characterIds !== undefined && updated.type === "event") replaceEventCharacters(tx, updated.id, input.characterIds);
-    if (updated.type === "character" && input.characterProfile) {
-      saveCharacterProfile(tx, user, updated.worldId, updated.id, input.characterProfile);
+    if (updated.type === "character") {
+      if (input.characterProfile) saveCharacterProfile(tx, user, updated.worldId, updated.id, input.characterProfile);
+      // Имя, тексты и скрытые поля персонажа влияют на оба поисковых текста.
+      refreshCharacterSearchText(tx, updated.id);
     }
     if (target.id !== row.id && input.mapKeys === undefined) replaceMapKeys(tx, target.id, listMapKeys(tx, row.id));
     if (target.id !== row.id && input.characterIds === undefined && row.type === "event") copyEventCharacters(tx, row.id, target.id);
@@ -859,7 +864,10 @@ export function approveWorldEntity(db: AppDatabase, user: UserRow, input: Approv
       if (!updated) notFound();
       replaceMapKeys(tx, published.id, listMapKeys(tx, draft.id));
       if (draft.type === "event") copyEventCharacters(tx, draft.id, published.id);
-      if (draft.type === "character") copyCharacterProfile(tx, draft.id, published.id);
+      if (draft.type === "character") {
+        copyCharacterProfile(tx, draft.id, published.id);
+        refreshCharacterSearchText(tx, published.id);
+      }
       deleteWorldEntityRow(tx, draft.id);
       return toEntityDto(tx, updated, user);
     }

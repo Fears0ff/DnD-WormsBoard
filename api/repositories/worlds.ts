@@ -85,6 +85,8 @@ export interface WorldEntityPageFilter {
   reviewStatus?: WorldReviewStatus;
   /** Регистронезависимая подстрока по name/description/race/role. */
   search?: string;
+  /** Искать по открытому тексту (игрок): без скрытых полей и псевдонимов мастера. */
+  openSearchOnly?: boolean;
   /** Дополнительное условие видимости, добавляемое сервисом. */
   visibility?: SQL;
   sort: "name" | "date";
@@ -125,7 +127,8 @@ function pageConditions(filter: WorldEntityPageFilter): SQL[] {
   }
   const search = filter.search?.trim();
   if (search) {
-    conditions.push(sql`${worldEntities.searchLower} LIKE '%' || ${escapeLike(search.toLowerCase())} || '%' ESCAPE '\\'`);
+    const column = filter.openSearchOnly ? worldEntities.searchOpenLower : worldEntities.searchLower;
+    conditions.push(sql`${column} LIKE '%' || ${escapeLike(search.toLowerCase())} || '%' ESCAPE '\\'`);
   }
   return conditions;
 }
@@ -238,17 +241,21 @@ export function listEventIdsByCharacter(db: DbHandle, characterId: number): numb
 
 export function insertWorldEntity(
   db: DbHandle,
-  values: Omit<typeof worldEntities.$inferInsert, "createdAt" | "updatedAt" | "version" | "searchLower">,
+  values: Omit<typeof worldEntities.$inferInsert, "createdAt" | "updatedAt" | "version" | "searchLower" | "searchOpenLower">,
 ): WorldEntityRow {
   const now = Date.now();
+  // Открытый текст совпадает с мастерским, пока скрытые поля не пересчитаны
+  // сервисом (refreshCharacterSearchText для персонажей).
+  const searchLower = worldEntitySearchLower({
+    name: values.name,
+    description: values.description ?? "",
+    race: values.race ?? "",
+    role: values.role ?? "",
+  });
   return db.insert(worldEntities).values({
     ...values,
-    searchLower: worldEntitySearchLower({
-      name: values.name,
-      description: values.description ?? "",
-      race: values.race ?? "",
-      role: values.role ?? "",
-    }),
+    searchLower,
+    searchOpenLower: searchLower,
     createdAt: now,
     updatedAt: now,
   }).returning().get();
@@ -257,7 +264,7 @@ export function insertWorldEntity(
 export function updateWorldEntityRow(
   db: DbHandle,
   id: number,
-  patch: Partial<Omit<WorldEntityRow, "id" | "createdAt" | "updatedAt" | "version" | "searchLower">>,
+  patch: Partial<Omit<WorldEntityRow, "id" | "createdAt" | "updatedAt" | "version" | "searchLower" | "searchOpenLower">>,
   expectedVersion?: number,
 ): WorldEntityRow | undefined {
   let searchLower: string | undefined;
@@ -274,7 +281,7 @@ export function updateWorldEntityRow(
   }
   return db.update(worldEntities).set({
     ...patch,
-    ...(searchLower !== undefined ? { searchLower } : {}),
+    ...(searchLower !== undefined ? { searchLower, searchOpenLower: searchLower } : {}),
     version: sql`${worldEntities.version} + 1`, updatedAt: Date.now(),
   }).where(and(
     eq(worldEntities.id, id),
