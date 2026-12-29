@@ -52,8 +52,21 @@ import {
   updateWorldRow,
   worldReviewCounts,
 } from "../repositories/worlds";
+import {
+  getCharacterProfileRow,
+  listCharacterEventRows,
+  listCharacterFactionRows,
+  listCharacterHiddenFields,
+  listCharacterLocationRows,
+  listCharacterRelationshipRows,
+} from "../repositories/worldCharacters";
 import { findUserById } from "../repositories/users";
 import { findMediaAsset, isMediaVisible } from "../repositories/media";
+import { projectWorldCharacterCard } from "./worldCharacterCardProjection";
+import type {
+  CharacterHiddenField,
+  WorldCharacterCardDto,
+} from "../../contracts/worldCharacterProfiles";
 import { getStorageForBackend } from "../storage";
 import { deleteAssetIfUnreferenced, uploadImage } from "./mediaService";
 import { unzip, type ZipEntry } from "./zipReader";
@@ -374,6 +387,82 @@ export function listWorldEntities(
   return { items: rows.map((row) => assembler.toDto(row)), total, page: input.page, limit: input.limit };
 }
 
+/**
+ * Собирает карточку персонажа из профиля и связей, разрешая каждую цель
+ * (тот же мир, допустимый тип, видимость), и прогоняет результат через
+ * проекцию прав. Старая запись без строки профиля получает пустые поля.
+ */
+function characterProfileDto(db: DbHandle, user: UserRow, row: WorldEntityRow): WorldCharacterCardDto {
+  const isMaster = user.gameRole === "master";
+  const profile = getCharacterProfileRow(db, row.id);
+  const hiddenFields = listCharacterHiddenFields(db, row.id) as CharacterHiddenField[];
+  const characterTypes = new Set(["character"]);
+  const factionTypes = new Set(["faction"]);
+  const eventTypes = new Set(["event"]);
+
+  const resolveTarget = (id: number, types: ReadonlySet<string>): WorldEntityRow | null => {
+    const target = findWorldEntity(db, id);
+    if (!target || target.worldId !== row.worldId || !types.has(target.type)) return null;
+    return isVisible(target, user) ? target : null;
+  };
+  const dateLabel = (event: WorldEntityRow): string =>
+    [event.day, event.month, event.year, event.year ? (event.era === "before" ? "ДО" : "ПО") : ""]
+      .filter(Boolean).join(" ");
+
+  const primaryTarget = row.parentId ? resolveTarget(row.parentId, locationTypes) : null;
+  const locations = listCharacterLocationRows(db, row.id).flatMap((link) => {
+    const target = resolveTarget(link.locationId, locationTypes);
+    return target ? [{ id: target.id, name: target.name, visibility: link.visibility, note: link.note }] : [];
+  });
+  const factions = listCharacterFactionRows(db, row.id).flatMap((link) => {
+    const target = resolveTarget(link.factionId, factionTypes);
+    return target ? [{
+      id: target.id, name: target.name, visibility: link.visibility, role: link.role, former: link.former,
+    }] : [];
+  });
+  const events = listCharacterEventRows(db, row.id).flatMap((link) => {
+    const target = resolveTarget(link.eventId, eventTypes);
+    return target ? [{
+      id: target.id, name: target.name, visibility: link.visibility, note: link.note, dateLabel: dateLabel(target),
+    }] : [];
+  });
+  const relationships = listCharacterRelationshipRows(db, row.id).flatMap((link) => {
+    const isLeft = link.leftCharacterId === row.id;
+    const target = resolveTarget(isLeft ? link.rightCharacterId : link.leftCharacterId, characterTypes);
+    if (!target) return [];
+    // Портрет цели уважает её собственные скрытые поля.
+    const hidesImage = !isMaster && listCharacterHiddenFields(db, target.id).includes("imageKey");
+    return [{
+      id: target.id,
+      name: target.name,
+      visibility: link.visibility,
+      label: isLeft ? link.leftLabel : link.rightLabel,
+      imageKey: hidesImage ? null : target.imageKey,
+    }];
+  });
+
+  return projectWorldCharacterCard({
+    aliases: profile?.aliases ?? "",
+    race: row.race,
+    gender: profile?.gender ?? "",
+    age: profile?.age ?? "",
+    statusText: row.statusText,
+    role: row.role,
+    summary: row.summary,
+    imageKey: row.imageKey,
+    primaryLocation: primaryTarget ? { id: primaryTarget.id, name: primaryTarget.name, visibility: "all" } : null,
+    locations,
+    factions,
+    appearance: profile?.appearance ?? "",
+    personality: profile?.personality ?? "",
+    biography: row.description,
+    masterNotes: profile?.masterNotes ?? "",
+    events,
+    relationships,
+    hiddenFields,
+  }, isMaster);
+}
+
 export function getWorldEntityDetails(
   db: DbHandle,
   user: UserRow,
@@ -441,6 +530,7 @@ export function getWorldEntityDetails(
   }
   return {
     entity: assembler.toDto(row),
+    ...(row.type === "character" ? { characterProfile: characterProfileDto(db, user, row) } : {}),
     parent: reference(row.parentId),
     faction: reference(row.factionId),
     ancestors,

@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { worldEntities } from "../../db/schema";
+import { mediaAssets, worldEntities } from "../../db/schema";
 import { migrations } from "../../db/migrations";
 import {
   deleteRelationshipRow,
@@ -117,6 +117,111 @@ describe("character profiles", () => {
 
       deleteRelationshipRow(db.db, second.id, first.id);
       expect(listCharacterRelationshipRows(db.db, first.id)).toEqual([]);
+    } finally {
+      teardownTempDb(db);
+    }
+  });
+
+  it("getEntity собирает карточку: мастер видит всё, игрок — проекцию без скрытого", async () => {
+    const db = useTempDb();
+    try {
+      const master = await registerUser("master");
+      const { caller } = await newContext(master.cookie);
+      const world = await caller.worlds.create({ name: "Мир", comment: "", chronologyName: "Хроника", zeroYearName: "Начало" });
+      const territory = await caller.worlds.createEntity({ worldId: world.id, type: "territory", name: "Край" });
+      const region = await caller.worlds.createEntity({ worldId: world.id, type: "region", name: "Холмы", parentId: territory.id });
+      const city = await caller.worlds.createEntity({ worldId: world.id, type: "city", name: "Город", parentId: region.id });
+      const hiddenCity = await caller.worlds.createEntity({ worldId: world.id, type: "city", name: "Тайный город", parentId: region.id, visibility: "master" });
+      const faction = await caller.worlds.createEntity({ worldId: world.id, type: "faction", name: "Орден" });
+      const event = await caller.worlds.createEntity({ worldId: world.id, type: "event", name: "Битва", day: "1", month: "2", year: "100", era: "before" });
+      const ally = await caller.worlds.createEntity({ worldId: world.id, type: "character", name: "Союзник" });
+      const character = await caller.worlds.createEntity({
+        worldId: world.id, type: "character", name: "Монах", race: "Эльф", parentId: city.id,
+      });
+      // Портреты проставляются напрямую, минуя проверку медиа при создании.
+      for (const key of ["media/ally.png", "media/monk.png"]) {
+        db.db.insert(mediaAssets).values({ key, backend: "local", uploadedBy: master.id, mime: "image/png", size: 1, createdAt: Date.now() }).run();
+      }
+      db.db.update(worldEntities).set({ imageKey: "media/ally.png" }).where(eq(worldEntities.id, ally.id)).run();
+      db.db.update(worldEntities).set({ imageKey: "media/monk.png" }).where(eq(worldEntities.id, character.id)).run();
+
+      upsertCharacterProfileRow(db.db, character.id, { aliases: "Отшельник", masterNotes: "Тайна" });
+      replaceCharacterHiddenFields(db.db, character.id, ["race", "imageKey"]);
+      replaceCharacterHiddenFields(db.db, ally.id, ["imageKey"]);
+      replaceCharacterLocationRows(db.db, character.id, [
+        { locationId: city.id, note: "Живёт", visibility: "all" },
+        { locationId: hiddenCity.id, note: "Прячется", visibility: "all" },
+      ]);
+      replaceCharacterFactionRows(db.db, character.id, [{ factionId: faction.id, role: "Адепт", former: false, visibility: "master" }]);
+      replaceCharacterEventRows(db.db, character.id, [{ eventId: event.id, note: "Участвовал", visibility: "all" }]);
+      upsertRelationshipRow(db.db, { characterId: character.id, otherId: ally.id, label: "Друг", reverseLabel: "Подруга", visibility: "all" });
+
+      const invite = await caller.invites.create({});
+      const player = await registerUser("player", "password-123", undefined, invite.code);
+      const { caller: playerCaller } = await newContext(player.cookie);
+
+      const masterCard = (await caller.worlds.getEntity({ id: character.id })).characterProfile!;
+      expect(masterCard.aliases).toBe("Отшельник");
+      expect(masterCard.race).toBe("Эльф");
+      expect(masterCard.imageKey).toBe("media/monk.png");
+      expect(masterCard.masterNotes).toBe("Тайна");
+      expect(masterCard.hiddenFields).toEqual(expect.arrayContaining(["race", "imageKey"]));
+      expect(masterCard.primaryLocation?.name).toBe("Город");
+      expect(masterCard.locations.map((item) => item.name)).toEqual(["Город", "Тайный город"]);
+      expect(masterCard.factions).toHaveLength(1);
+      expect(masterCard.events[0]).toMatchObject({ name: "Битва", dateLabel: "1 2 100 ДО" });
+      expect(masterCard.relationships[0]).toMatchObject({ name: "Союзник", label: "Друг", imageKey: "media/ally.png" });
+
+      const playerCard = (await playerCaller.worlds.getEntity({ id: character.id })).characterProfile!;
+      expect(playerCard.aliases).toBe("Отшельник");
+      expect(playerCard.race).toBe("");
+      expect(playerCard.imageKey).toBeNull();
+      expect(playerCard.masterNotes).toBeNull();
+      expect(playerCard.hiddenFields).toEqual([]);
+      // Невидимая цель не протекает даже в открытой связи; мастерская связь скрыта.
+      expect(playerCard.locations.map((item) => item.name)).toEqual(["Город"]);
+      expect(playerCard.factions).toEqual([]);
+      expect(playerCard.events).toHaveLength(1);
+      // Портрет цели связи скрыт её собственными правилами.
+      expect(playerCard.relationships[0]).toMatchObject({ name: "Союзник", label: "Друг", imageKey: null });
+    } finally {
+      teardownTempDb(db);
+    }
+  });
+
+  it("старая запись без профиля получает карточку из общих полей, у прочих типов карточки нет", async () => {
+    const db = useTempDb();
+    try {
+      const master = await registerUser("master");
+      const { caller } = await newContext(master.cookie);
+      const world = await caller.worlds.create({ name: "Мир", comment: "", chronologyName: "Хроника", zeroYearName: "Начало" });
+      const territory = await caller.worlds.createEntity({ worldId: world.id, type: "territory", name: "Край" });
+      const region = await caller.worlds.createEntity({ worldId: world.id, type: "region", name: "Холмы", parentId: territory.id });
+      const city = await caller.worlds.createEntity({ worldId: world.id, type: "city", name: "Город", parentId: region.id });
+      const character = await caller.worlds.createEntity({
+        worldId: world.id,
+        type: "character",
+        name: "Монах",
+        race: "Человек",
+        role: "Отшельник",
+        summary: "Кратко",
+        description: "Биография",
+        parentId: city.id,
+      });
+
+      const details = await caller.worlds.getEntity({ id: character.id });
+      const card = details.characterProfile!;
+      expect(card.race).toBe("Человек");
+      expect(card.role).toBe("Отшельник");
+      expect(card.summary).toBe("Кратко");
+      expect(card.biography).toBe("Биография");
+      expect(card.primaryLocation?.name).toBe("Город");
+      expect(card.locations).toEqual([]);
+      expect(card.relationships).toEqual([]);
+      expect(card.masterNotes).toBe("");
+
+      const cityDetails = await caller.worlds.getEntity({ id: city.id });
+      expect(cityDetails.characterProfile).toBeUndefined();
     } finally {
       teardownTempDb(db);
     }
