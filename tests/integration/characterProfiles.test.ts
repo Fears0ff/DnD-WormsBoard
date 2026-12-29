@@ -19,6 +19,7 @@ import {
   upsertRelationshipRow,
 } from "../../api/repositories/worldCharacters";
 import { expectTrpcError, newContext, registerUser, teardownTempDb, useTempDb } from "./helpers";
+import { isMediaVisible } from "../../api/repositories/media";
 
 describe("character profiles", () => {
   it("миграция переносит старую faction_id в членство и добавляет колонки участия", () => {
@@ -441,6 +442,37 @@ describe("character profiles", () => {
       expect((await search(caller, "скрытое")).total).toBe(1);
       // Имя ищется всегда.
       expect((await search(playerCaller, "монах")).total).toBe(1);
+    } finally {
+      teardownTempDb(db);
+    }
+  });
+
+  it("байты скрытого портрета недоступны игроку; совместное использование их открывает", async () => {
+    const db = useTempDb();
+    try {
+      const master = await registerUser("master");
+      const { caller } = await newContext(master.cookie);
+      const world = await caller.worlds.create({ name: "Мир", comment: "", chronologyName: "Хроника", zeroYearName: "Начало" });
+      const character = await caller.worlds.createEntity({ worldId: world.id, type: "character", name: "Монах" });
+      db.db.insert(mediaAssets).values({
+        key: "media/hidden.png", backend: "local", uploadedBy: master.id, mime: "image/png", size: 1, createdAt: Date.now(),
+      }).run();
+      db.db.update(worldEntities).set({ imageKey: "media/hidden.png" }).where(eq(worldEntities.id, character.id)).run();
+      replaceCharacterHiddenFields(db.db, character.id, ["imageKey"]);
+
+      const invite = await caller.invites.create({});
+      const player = await registerUser("player", "password-123", undefined, invite.code);
+
+      // Запись видна, но поле скрыто: байты для игрока закрыты, для мастера открыты.
+      expect(isMediaVisible(db.db, "media/hidden.png", player.id, false)).toBe(false);
+      expect(isMediaVisible(db.db, "media/hidden.png", master.id, true)).toBe(true);
+      // Поле снова открыто — байты доступны по обычным правилам записи.
+      replaceCharacterHiddenFields(db.db, character.id, []);
+      expect(isMediaVisible(db.db, "media/hidden.png", player.id, false)).toBe(true);
+      // Совместное использование: открытая локация с тем же изображением открывает байты.
+      replaceCharacterHiddenFields(db.db, character.id, ["imageKey"]);
+      await caller.worlds.createEntity({ worldId: world.id, type: "territory", name: "Край", imageKey: "media/hidden.png" });
+      expect(isMediaVisible(db.db, "media/hidden.png", player.id, false)).toBe(true);
     } finally {
       teardownTempDb(db);
     }

@@ -11,6 +11,7 @@ import {
   type MediaAssetRow,
 } from "../../db/schema";
 import type { MediaAssetDto } from "../../contracts/media";
+import { listHiddenFieldsFor } from "./worldCharacters";
 
 type Db = DbHandle;
 
@@ -140,7 +141,13 @@ export function isMediaVisible(db: Db, key: string, userId: number, isMaster: bo
     ? db.select().from(worldEntities).where(inArray(worldEntities.id, maps.map((map) => map.entityId))).all()
     : [];
   if (direct.length + maps.length > 0) referenced = true;
-  if ([...direct, ...viaMaps].some((row) =>
+  // Скрытый портрет персонажа не открывает байты: ссылка на изображение
+  // учитывается только от записей, где оно не скрыто полем карточки.
+  const hiddenPortraits = listHiddenFieldsFor(db, direct.filter((row) => row.type === "character").map((row) => row.id));
+  const openDirect = direct.filter((row) =>
+    row.type !== "character" || !(hiddenPortraits.get(row.id) ?? []).includes("imageKey")
+  );
+  if ([...openDirect, ...viaMaps].some((row) =>
     row.authorId === userId || (row.reviewStatus === "published" && row.visibility === "all")
   )) return true;
 
