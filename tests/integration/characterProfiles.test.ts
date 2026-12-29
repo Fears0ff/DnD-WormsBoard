@@ -18,7 +18,7 @@ import {
   upsertCharacterProfileRow,
   upsertRelationshipRow,
 } from "../../api/repositories/worldCharacters";
-import { newContext, registerUser, teardownTempDb, useTempDb } from "./helpers";
+import { expectTrpcError, newContext, registerUser, teardownTempDb, useTempDb } from "./helpers";
 
 describe("character profiles", () => {
   it("миграция переносит старую faction_id в членство и добавляет колонки участия", () => {
@@ -222,6 +222,143 @@ describe("character profiles", () => {
 
       const cityDetails = await caller.worlds.getEntity({ id: city.id });
       expect(cityDetails.characterProfile).toBeUndefined();
+    } finally {
+      teardownTempDb(db);
+    }
+  });
+
+  it("create/update сохраняют профиль: связи синхронизируются, цели валидируются", async () => {
+    const db = useTempDb();
+    try {
+      const master = await registerUser("master");
+      const { caller } = await newContext(master.cookie);
+      const world = await caller.worlds.create({ name: "Мир", comment: "", chronologyName: "Хроника", zeroYearName: "Начало" });
+      const otherWorld = await caller.worlds.create({ name: "Чужой", comment: "", chronologyName: "Хроника", zeroYearName: "Начало" });
+      const territory = await caller.worlds.createEntity({ worldId: world.id, type: "territory", name: "Край" });
+      const foreignCity = await caller.worlds.createEntity({ worldId: otherWorld.id, type: "territory", name: "Чужой край" });
+      const faction = await caller.worlds.createEntity({ worldId: world.id, type: "faction", name: "Орден" });
+      const event = await caller.worlds.createEntity({ worldId: world.id, type: "event", name: "Битва" });
+      const ally = await caller.worlds.createEntity({ worldId: world.id, type: "character", name: "Союзник" });
+
+      const character = await caller.worlds.createEntity({
+        worldId: world.id, type: "character", name: "Монах",
+        characterProfile: {
+          aliases: "Отшельник", gender: "Мужской", age: "Около 40 лет",
+          appearance: "Сутулся", personality: "Молчалив", masterNotes: "Тайна",
+          hiddenFields: ["age"],
+          locations: [{ locationId: territory.id, note: "Бывает", visibility: "all" }],
+          factions: [{ factionId: faction.id, role: "Адепт", former: true, visibility: "master" }],
+          events: [{ eventId: event.id, note: "Участвовал", visibility: "all" }],
+          relationships: [{ characterId: ally.id, label: "Друг", reverseLabel: "Подруга", visibility: "all" }],
+        },
+      });
+
+      const card = (await caller.worlds.getEntity({ id: character.id })).characterProfile!;
+      expect(card.aliases).toBe("Отшельник");
+      expect(card.age).toBe("Около 40 лет");
+      expect(card.masterNotes).toBe("Тайна");
+      expect(card.hiddenFields).toEqual(["age"]);
+      expect(card.locations[0]).toMatchObject({ id: territory.id, note: "Бывает" });
+      expect(card.factions[0]).toMatchObject({ id: faction.id, role: "Адепт", former: true });
+      expect(card.events[0]).toMatchObject({ id: event.id, note: "Участвовал" });
+      expect(card.relationships[0]).toMatchObject({ id: ally.id, label: "Друг", reverseLabel: "Подруга" });
+      // Обратная сторона пары видит свою подпись.
+      const allyCard = (await caller.worlds.getEntity({ id: ally.id })).characterProfile!;
+      expect(allyCard.relationships[0]).toMatchObject({ id: character.id, label: "Подруга", reverseLabel: "Друг" });
+
+      // Частичное обновление: только aliases, списки не тронуты.
+      await caller.worlds.updateEntity({ id: character.id, expectedVersion: 1, characterProfile: { aliases: "Пустынник" } });
+      const renamed = (await caller.worlds.getEntity({ id: character.id })).characterProfile!;
+      expect(renamed.aliases).toBe("Пустынник");
+      expect(renamed.age).toBe("Около 40 лет");
+      expect(renamed.locations).toHaveLength(1);
+      expect(renamed.relationships).toHaveLength(1);
+
+      // Явная очистка списка связей удаляет пару с обеих сторон.
+      await caller.worlds.updateEntity({ id: character.id, expectedVersion: 2, characterProfile: { relationships: [] } });
+      expect((await caller.worlds.getEntity({ id: character.id })).characterProfile!.relationships).toEqual([]);
+      expect((await caller.worlds.getEntity({ id: ally.id })).characterProfile!.relationships).toEqual([]);
+
+      // Цели валидируются: чужой мир, неверный тип, самоссылка.
+      await expectTrpcError(caller.worlds.createEntity({
+        worldId: world.id, type: "character", name: "Плохой",
+        characterProfile: { locations: [{ locationId: foreignCity.id, note: "", visibility: "all" }] },
+      }), "BAD_REQUEST");
+      await expectTrpcError(caller.worlds.createEntity({
+        worldId: world.id, type: "character", name: "Плохой",
+        characterProfile: { factions: [{ factionId: territory.id, role: "", former: false, visibility: "all" }] },
+      }), "BAD_REQUEST");
+    } finally {
+      teardownTempDb(db);
+    }
+  });
+
+  it("немастеру закрыты поля мастера, пометки связей принудительно открыты", async () => {
+    const db = useTempDb();
+    try {
+      const master = await registerUser("master");
+      const { caller } = await newContext(master.cookie);
+      const invite = await caller.invites.create({});
+      const player = await registerUser("player", "password-123", undefined, invite.code);
+      const { caller: playerCaller } = await newContext(player.cookie);
+      const world = await caller.worlds.create({ name: "Мир", comment: "", chronologyName: "Хроника", zeroYearName: "Начало" });
+      const faction = await caller.worlds.createEntity({ worldId: world.id, type: "faction", name: "Орден" });
+
+      await expectTrpcError(playerCaller.worlds.createEntity({
+        worldId: world.id, type: "character", name: "Герой",
+        characterProfile: { masterNotes: "Сам себе мастер" },
+      }), "FORBIDDEN");
+      await expectTrpcError(playerCaller.worlds.createEntity({
+        worldId: world.id, type: "character", name: "Герой",
+        characterProfile: { hiddenFields: ["race"] },
+      }), "FORBIDDEN");
+
+      // Игрок заполняет открытые поля черновика; «Только мастеру» принудительно снимается.
+      const draft = await playerCaller.worlds.createEntity({
+        worldId: world.id, type: "character", name: "Герой",
+        characterProfile: {
+          aliases: "Смельчак",
+          factions: [{ factionId: faction.id, role: "Новобранец", former: false, visibility: "master" }],
+        },
+      });
+      expect(draft.reviewStatus).toBe("draft");
+      const masterCard = (await caller.worlds.getEntity({ id: draft.id })).characterProfile!;
+      expect(masterCard.aliases).toBe("Смельчак");
+      expect(masterCard.factions[0]).toMatchObject({ role: "Новобранец", visibility: "all" });
+    } finally {
+      teardownTempDb(db);
+    }
+  });
+
+  it("утверждение правки переносит профиль черновика на опубликованную запись", async () => {
+    const db = useTempDb();
+    try {
+      const master = await registerUser("master");
+      const { caller } = await newContext(master.cookie);
+      const invite = await caller.invites.create({});
+      const player = await registerUser("player", "password-123", undefined, invite.code);
+      const { caller: playerCaller } = await newContext(player.cookie);
+      const world = await caller.worlds.create({ name: "Мир", comment: "", chronologyName: "Хроника", zeroYearName: "Начало" });
+      const character = await caller.worlds.createEntity({
+        worldId: world.id, type: "character", name: "Монах",
+        characterProfile: { aliases: "Отшельник" },
+      });
+      // Игроку выдаётся право правки опубликованной записи.
+      await caller.worlds.setPermission({ worldId: world.id, entityId: character.id, userId: player.id, canAdd: false, canEdit: true });
+
+      // Правка опубликованной записи уходит в черновик игрока вместе с профилем.
+      const draft = await playerCaller.worlds.updateEntity({
+        id: character.id, expectedVersion: 1,
+        characterProfile: { aliases: "Пустынник", appearance: "Сутулся" },
+      });
+      expect(draft.reviewStatus).toBe("draft");
+      expect(draft.id).not.toBe(character.id);
+      await playerCaller.worlds.submitReview({ id: draft.id });
+      await caller.worlds.approve({ id: draft.id, visibility: "all" });
+
+      const card = (await caller.worlds.getEntity({ id: character.id })).characterProfile!;
+      expect(card.aliases).toBe("Пустынник");
+      expect(card.appearance).toBe("Сутулся");
     } finally {
       teardownTempDb(db);
     }

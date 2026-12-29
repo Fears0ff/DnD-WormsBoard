@@ -53,12 +53,19 @@ import {
   worldReviewCounts,
 } from "../repositories/worlds";
 import {
+  deleteRelationshipRow,
   getCharacterProfileRow,
   listCharacterEventRows,
   listCharacterFactionRows,
   listCharacterHiddenFields,
   listCharacterLocationRows,
   listCharacterRelationshipRows,
+  replaceCharacterEventRows,
+  replaceCharacterFactionRows,
+  replaceCharacterHiddenFields,
+  replaceCharacterLocationRows,
+  upsertCharacterProfileRow,
+  upsertRelationshipRow,
 } from "../repositories/worldCharacters";
 import { findUserById } from "../repositories/users";
 import { findMediaAsset, isMediaVisible } from "../repositories/media";
@@ -66,6 +73,7 @@ import { projectWorldCharacterCard } from "./worldCharacterCardProjection";
 import type {
   CharacterHiddenField,
   WorldCharacterCardDto,
+  WorldCharacterProfileUpdate,
 } from "../../contracts/worldCharacterProfiles";
 import { getStorageForBackend } from "../storage";
 import { deleteAssetIfUnreferenced, uploadImage } from "./mediaService";
@@ -437,6 +445,7 @@ function characterProfileDto(db: DbHandle, user: UserRow, row: WorldEntityRow): 
       name: target.name,
       visibility: link.visibility,
       label: isLeft ? link.leftLabel : link.rightLabel,
+      reverseLabel: isLeft ? link.rightLabel : link.leftLabel,
       imageKey: hidesImage ? null : target.imageKey,
     }];
   });
@@ -461,6 +470,103 @@ function characterProfileDto(db: DbHandle, user: UserRow, row: WorldEntityRow): 
     relationships,
     hiddenFields,
   }, isMaster);
+}
+
+/**
+ * Сохраняет профиль карточки персонажа. Каждая цель ссылки проверяется
+ * (существует, тот же мир, допустимый тип, видима пользователю). Немастеру
+ * закрыты поля мастера, а пометки связей принудительно становятся открытыми.
+ */
+function saveCharacterProfile(
+  db: DbHandle,
+  user: UserRow,
+  worldId: number,
+  characterId: number,
+  profile: WorldCharacterProfileUpdate,
+): void {
+  const isMaster = user.gameRole === "master";
+  // Zod подставляет дефолты ("" / []) даже за неприсланные поля, поэтому
+  // запрет срабатывает только на реальные значения, а не на пустые дефолты.
+  if (!isMaster && ((profile.masterNotes ?? "") !== "" || (profile.hiddenFields ?? []).length > 0)) {
+    forbidden("Поля мастера недоступны");
+  }
+  const requireTarget = (id: number, types: ReadonlySet<string>, message: string): void => {
+    const target = findWorldEntity(db, id);
+    if (!target || target.worldId !== worldId || !types.has(target.type) || !isVisible(target, user)) {
+      throw new TRPCError({ code: "BAD_REQUEST", message });
+    }
+  };
+  const characterTypes = new Set(["character"]);
+  for (const link of profile.locations ?? []) requireTarget(link.locationId, locationTypes, "Неверная локация персонажа");
+  for (const link of profile.factions ?? []) requireTarget(link.factionId, new Set(["faction"]), "Неверная фракция персонажа");
+  for (const link of profile.events ?? []) requireTarget(link.eventId, new Set(["event"]), "Неверное событие персонажа");
+  for (const link of profile.relationships ?? []) {
+    if (link.characterId === characterId) throw new TRPCError({ code: "BAD_REQUEST", message: "Персонаж не может ссылаться на себя" });
+    requireTarget(link.characterId, characterTypes, "Неверный связанный персонаж");
+  }
+
+  const scalar = {
+    ...(profile.aliases !== undefined ? { aliases: profile.aliases } : {}),
+    ...(profile.gender !== undefined ? { gender: profile.gender } : {}),
+    ...(profile.age !== undefined ? { age: profile.age } : {}),
+    ...(profile.appearance !== undefined ? { appearance: profile.appearance } : {}),
+    ...(profile.personality !== undefined ? { personality: profile.personality } : {}),
+    ...(isMaster && profile.masterNotes !== undefined ? { masterNotes: profile.masterNotes } : {}),
+  };
+  if (Object.keys(scalar).length) upsertCharacterProfileRow(db, characterId, scalar);
+  if (isMaster && profile.hiddenFields !== undefined) replaceCharacterHiddenFields(db, characterId, profile.hiddenFields);
+  // Пометка «Только мастеру» выставляется только мастером.
+  const openness = (visibility: "all" | "master") => (isMaster ? visibility : "all");
+  if (profile.locations !== undefined) {
+    replaceCharacterLocationRows(db, characterId, profile.locations.map((link) => ({
+      locationId: link.locationId, note: link.note, visibility: openness(link.visibility),
+    })));
+  }
+  if (profile.factions !== undefined) {
+    replaceCharacterFactionRows(db, characterId, profile.factions.map((link) => ({
+      factionId: link.factionId, role: link.role, former: link.former, visibility: openness(link.visibility),
+    })));
+  }
+  if (profile.events !== undefined) {
+    replaceCharacterEventRows(db, characterId, profile.events.map((link) => ({
+      eventId: link.eventId, note: link.note, visibility: openness(link.visibility),
+    })));
+  }
+  if (profile.relationships !== undefined) {
+    const kept = new Set(profile.relationships.map((link) => link.characterId));
+    for (const row of listCharacterRelationshipRows(db, characterId)) {
+      const otherId = row.leftCharacterId === characterId ? row.rightCharacterId : row.leftCharacterId;
+      if (!kept.has(otherId)) deleteRelationshipRow(db, characterId, otherId);
+    }
+    for (const link of profile.relationships) {
+      upsertRelationshipRow(db, {
+        characterId,
+        otherId: link.characterId,
+        label: link.label,
+        reverseLabel: link.reverseLabel,
+        visibility: openness(link.visibility),
+      });
+    }
+  }
+}
+
+/** Переносит профиль и связи утверждённого черновика на опубликованную запись. */
+function copyCharacterProfile(db: DbHandle, fromId: number, toId: number): void {
+  const profile = getCharacterProfileRow(db, fromId);
+  if (profile) {
+    const { aliases, gender, age, appearance, personality, masterNotes } = profile;
+    upsertCharacterProfileRow(db, toId, { aliases, gender, age, appearance, personality, masterNotes });
+  }
+  replaceCharacterHiddenFields(db, toId, listCharacterHiddenFields(db, fromId));
+  replaceCharacterLocationRows(db, toId, listCharacterLocationRows(db, fromId).map((row) => ({
+    locationId: row.locationId, note: row.note, visibility: row.visibility,
+  })));
+  replaceCharacterFactionRows(db, toId, listCharacterFactionRows(db, fromId).map((row) => ({
+    factionId: row.factionId, role: row.role, former: row.former, visibility: row.visibility,
+  })));
+  replaceCharacterEventRows(db, toId, listCharacterEventRows(db, fromId).map((row) => ({
+    eventId: row.eventId, note: row.note, visibility: row.visibility,
+  })));
 }
 
 export function getWorldEntityDetails(
@@ -619,6 +725,9 @@ export function createWorldEntity(
     });
     replaceMapKeys(tx, row.id, locationTypes.has(row.type) ? input.mapKeys : []);
     if (row.type === "event") replaceEventCharacters(tx, row.id, input.characterIds);
+    if (row.type === "character" && input.characterProfile) {
+      saveCharacterProfile(tx, user, row.worldId, row.id, input.characterProfile);
+    }
     return toEntityDto(tx, row, user);
   });
 }
@@ -682,6 +791,9 @@ export function updateWorldEntity(
     }
     if (input.mapKeys !== undefined) replaceMapKeys(tx, updated.id, locationTypes.has(updated.type) ? input.mapKeys : []);
     if (input.characterIds !== undefined && updated.type === "event") replaceEventCharacters(tx, updated.id, input.characterIds);
+    if (updated.type === "character" && input.characterProfile) {
+      saveCharacterProfile(tx, user, updated.worldId, updated.id, input.characterProfile);
+    }
     if (target.id !== row.id && input.mapKeys === undefined) replaceMapKeys(tx, target.id, listMapKeys(tx, row.id));
     if (target.id !== row.id && input.characterIds === undefined && row.type === "event") copyEventCharacters(tx, row.id, target.id);
     return toEntityDto(tx, updated, user);
@@ -724,6 +836,7 @@ export function approveWorldEntity(db: AppDatabase, user: UserRow, input: Approv
       if (!updated) notFound();
       replaceMapKeys(tx, published.id, listMapKeys(tx, draft.id));
       if (draft.type === "event") copyEventCharacters(tx, draft.id, published.id);
+      if (draft.type === "character") copyCharacterProfile(tx, draft.id, published.id);
       deleteWorldEntityRow(tx, draft.id);
       return toEntityDto(tx, updated, user);
     }

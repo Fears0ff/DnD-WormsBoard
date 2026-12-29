@@ -48,7 +48,7 @@ export function projectWorldCharacterCard(
       ...reference(item), note: item.note, dateLabel: item.dateLabel,
     })),
     relationships: profile.relationships.filter(canSeeLink).map((item) => ({
-      ...reference(item), label: item.label, imageKey: item.imageKey,
+      ...reference(item), label: item.label, reverseLabel: item.reverseLabel, imageKey: item.imageKey,
     })),
     hiddenFields: isMaster ? Array.from(hidden) : [],
   };

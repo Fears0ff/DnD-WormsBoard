@@ -158,7 +158,7 @@ function WorldBrowser({ world, me }: { world: WorldDto; me: UserDto }) {
       </main>
       <Timeline worldId={world.id} chronologyName={meta.world.chronologyName} zeroYearName={meta.world.zeroYearName} onSelect={setSelectedId} />
     </div>
-    {editor ? <WorldEntityDialog world={world} type={editor.type} entity={editor.entity} onClose={() => setEditor(null)} onSaved={(id) => { setSelectedId(id); setEditor(null); }} /> : null}
+    {editor ? <WorldEntityDialog world={world} type={editor.type} entity={editor.entity} isMaster={me.gameRole === "master"} onClose={() => setEditor(null)} onSaved={(id) => { setSelectedId(id); setEditor(null); }} /> : null}
     {isMaster ? <><WorldPermissionsDialog open={permissionsOpen} onOpenChange={setPermissionsOpen} world={world} permissions={meta.permissions} /><WorldWikiImportDialog open={importOpen} onOpenChange={setImportOpen} world={world} /><WorldSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} world={world} /></> : null}
   </>;
 }

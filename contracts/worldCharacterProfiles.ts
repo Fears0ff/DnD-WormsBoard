@@ -88,6 +88,8 @@ export interface CharacterCardEvent extends CharacterCardReference {
 
 export interface CharacterCardRelationship extends CharacterCardReference {
   label: string;
+  /** Подпись с обратной стороны пары; нужна редактору для кругового сохранения. */
+  reverseLabel: string;
   imageKey: string | null;
 }
 

@@ -4,7 +4,8 @@ import { toast } from "sonner";
 import { trpc } from "@/providers/trpc";
 import { trpcErrorMessage } from "@/lib/api";
 import { boardImageUrl, fileToBase64, IMAGE_ACCEPT_ATTR, mediaApi, validatePickedImage } from "@/lib/media";
-import type { WorldDto, WorldEntityDto, WorldEntityType } from "@contracts/worlds";
+import type { WorldDto, WorldEntityDto, WorldEntityType, WorldVisibility } from "@contracts/worlds";
+import { characterHiddenFields, type CharacterHiddenField } from "@contracts/worldCharacterProfiles";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
@@ -33,8 +34,30 @@ function chainDepth(type: WorldEntityType): number {
   return 0;
 }
 
-export function WorldEntityDialog({ world, type: initialType, entity, onClose, onSaved }: {
-  world: WorldDto; type: WorldEntityType; entity?: WorldEntityDto;
+/** Подписи скрываемых полей карточки в мастерском блоке. */
+const HIDDEN_FIELD_LABELS: Record<CharacterHiddenField, string> = {
+  aliases: "Другие имена",
+  race: "Раса",
+  gender: "Пол",
+  age: "Возраст",
+  statusText: "Статус",
+  role: "Роль",
+  summary: "Краткое описание",
+  imageKey: "Портрет",
+  parentId: "Локация",
+  appearance: "Внешность",
+  personality: "Характер",
+  description: "Описание",
+};
+
+// Строки редакторов связей; цель null — строка ещё не заполнена и на сохранении отбрасывается.
+interface LocationLinkRow { locationId: number | null; note: string; visibility: WorldVisibility }
+interface FactionLinkRow { factionId: number | null; role: string; former: boolean; visibility: WorldVisibility }
+interface EventLinkRow { eventId: number | null; note: string; visibility: WorldVisibility }
+interface RelationshipLinkRow { characterId: number | null; label: string; reverseLabel: string; visibility: WorldVisibility }
+
+export function WorldEntityDialog({ world, type: initialType, entity, isMaster, onClose, onSaved }: {
+  world: WorldDto; type: WorldEntityType; entity?: WorldEntityDto; isMaster: boolean;
   onClose: () => void; onSaved: (id: number) => void;
 }) {
   const [type, setType] = useState<WorldEntityType>(initialType);
@@ -56,12 +79,29 @@ export function WorldEntityDialog({ world, type: initialType, entity, onClose, o
   const [mapKeys, setMapKeys] = useState<string[]>(entity?.mapKeys ?? []);
   const [characterIds, setCharacterIds] = useState<number[]>(entity?.characterIds ?? []);
   const [visibility, setVisibility] = useState<"all" | "master">(entity?.visibility ?? "all");
+  // Профиль карточки персонажа (только мастер): текстовые поля, скрытые поля и связи.
+  const [aliases, setAliases] = useState("");
+  const [gender, setGender] = useState("");
+  const [age, setAge] = useState("");
+  const [appearance, setAppearance] = useState("");
+  const [personality, setPersonality] = useState("");
+  const [masterNotes, setMasterNotes] = useState("");
+  const [hiddenFields, setHiddenFields] = useState<CharacterHiddenField[]>([]);
+  const [locationRows, setLocationRows] = useState<LocationLinkRow[]>([]);
+  const [factionRows, setFactionRows] = useState<FactionLinkRow[]>([]);
+  const [eventRows, setEventRows] = useState<EventLinkRow[]>([]);
+  const [relationshipRows, setRelationshipRows] = useState<RelationshipLinkRow[]>([]);
   const create = trpc.worlds.createEntity.useMutation();
   const update = trpc.worlds.updateEntity.useMutation();
   // Варианты для селекторов грузятся с сервера (видимые пользователю записи).
   const optionsQuery = trpc.worlds.listOptions.useQuery(
-    { worldId: world.id, types: ["territory", "region", "city", "place", "faction", "character"] },
+    { worldId: world.id, types: ["territory", "region", "city", "place", "faction", "character", "event"] },
     { retry: 1 },
+  );
+  // При редактировании персонажа профиль догружается отдельно (мастеру — полный).
+  const profileQuery = trpc.worlds.getEntity.useQuery(
+    { id: entity?.id ?? 0 },
+    { enabled: Boolean(entity && entity.type === "character" && isMaster), retry: 1 },
   );
   const entities = optionsQuery.data ?? [];
   const parentRequired = ["region", "city", "place"].includes(type);
@@ -116,16 +156,54 @@ export function WorldEntityDialog({ world, type: initialType, entity, onClose, o
     ];
   };
   const characters = entities.filter((item) => item.type === "character" && item.id !== entity?.id);
+  // Как только профиль догрузился, раскладываем его по состояниям редактора
+  // (условный сброс при render — тот же паттерн, что у каскада географии).
+  const [profileEntityId, setProfileEntityId] = useState<number | undefined>(undefined);
+  const profile = profileQuery.data?.characterProfile;
+  if (entity && profile && profileEntityId !== entity.id) {
+    setProfileEntityId(entity.id);
+    setAliases(profile.aliases);
+    setGender(profile.gender);
+    setAge(profile.age);
+    setAppearance(profile.appearance);
+    setPersonality(profile.personality);
+    setMasterNotes(profile.masterNotes ?? "");
+    setHiddenFields(profile.hiddenFields);
+    setLocationRows(profile.locations.map((link) => ({ locationId: link.id, note: link.note, visibility: link.visibility })));
+    setFactionRows(profile.factions.map((link) => ({ factionId: link.id, role: link.role, former: link.former, visibility: link.visibility })));
+    setEventRows(profile.events.map((link) => ({ eventId: link.id, note: link.note, visibility: link.visibility })));
+    setRelationshipRows(profile.relationships.map((link) => ({
+      characterId: link.id, label: link.label, reverseLabel: link.reverseLabel, visibility: link.visibility,
+    })));
+  }
+  // Варианты строк связей: без дублей внутри списка и без самоссылки.
+  const locationOptions = entities.filter((item) => locations.has(item.type) && item.id !== entity?.id)
+    .map((item) => ({ value: String(item.id), label: item.name }));
+  const allFactionOptions = factions.map((item) => ({ value: String(item.id), label: item.name }));
+  const eventOptions = entities.filter((item) => item.type === "event")
+    .map((item) => ({ value: String(item.id), label: item.name }));
+  const characterOptions = characters.map((item) => ({ value: String(item.id), label: item.name }));
+  const unusedOptions = (options: ComboboxOption[], used: (number | null)[], current: number | null): ComboboxOption[] =>
+    options.filter((option) => Number(option.value) === current || !used.includes(Number(option.value)));
 
   const save = () => {
+    // У мастера фракции редактируются списком связей, старое одиночное поле не используется.
     const fields = {
       parentId: allowedParents[type] ? parentId : null,
-      factionId: type === "character" ? factionId : null,
+      factionId: type === "character" && !isMaster ? factionId : null,
       name, summary, description, race: type === "character" ? race : "", role: type === "character" ? role : "",
       statusText: type === "character" ? statusText : "", day: type === "event" ? day : "",
       month: type === "event" ? month : "", year: type === "event" ? year : "", era,
       imageKey, mapKeys: locations.has(type) ? mapKeys : [], characterIds: type === "event" ? characterIds : [], visibility,
     };
+    // Незаполненные строки связей (без цели) отбрасываются.
+    const characterProfile = type === "character" && isMaster ? {
+      aliases, gender, age, appearance, personality, masterNotes, hiddenFields,
+      locations: locationRows.flatMap((row) => row.locationId === null ? [] : [{ locationId: row.locationId, note: row.note, visibility: row.visibility }]),
+      factions: factionRows.flatMap((row) => row.factionId === null ? [] : [{ factionId: row.factionId, role: row.role, former: row.former, visibility: row.visibility }]),
+      events: eventRows.flatMap((row) => row.eventId === null ? [] : [{ eventId: row.eventId, note: row.note, visibility: row.visibility }]),
+      relationships: relationshipRows.flatMap((row) => row.characterId === null ? [] : [{ characterId: row.characterId, label: row.label, reverseLabel: row.reverseLabel, visibility: row.visibility }]),
+    } : undefined;
     const options = {
       onSuccess: (saved: WorldEntityDto) => {
         invalidateWorlds();
@@ -134,8 +212,8 @@ export function WorldEntityDialog({ world, type: initialType, entity, onClose, o
       },
       onError: (error: unknown) => toast.error(trpcErrorMessage(error, "Не удалось сохранить запись")),
     };
-    if (entity) update.mutate({ id: entity.id, expectedVersion: entity.version, ...fields }, options);
-    else create.mutate({ worldId: world.id, type, ...fields }, options);
+    if (entity) update.mutate({ id: entity.id, expectedVersion: entity.version, ...fields, ...(characterProfile ? { characterProfile } : {}) }, options);
+    else create.mutate({ worldId: world.id, type, ...fields, ...(characterProfile ? { characterProfile } : {}) }, options);
   };
   const pending = create.isPending || update.isPending;
 
@@ -149,7 +227,46 @@ export function WorldEntityDialog({ world, type: initialType, entity, onClose, o
       <Field label="Описание"><Textarea value={description} onChange={(e) => setDescription(e.target.value)} className="min-h-28" maxLength={300_000} /></Field>
       {type === "character" ? <>
         <div className="grid gap-3 sm:grid-cols-3"><Field label="Раса"><Input value={race} onChange={(e) => setRace(e.target.value)} /></Field><Field label="Роль"><Input value={role} onChange={(e) => setRole(e.target.value)} /></Field><Field label="Статус"><Input value={statusText} onChange={(e) => setStatusText(e.target.value)} /></Field></div>
-        <Field label="Фракция"><Combobox value={factionId ? String(factionId) : "none"} onChange={(value) => setFactionId(value === "none" ? null : Number(value))} options={factionOptions} placeholder="Выберите фракцию" /></Field>
+        {isMaster ? <>
+          <div className="grid gap-3 sm:grid-cols-3"><Field label="Другие имена"><Input value={aliases} maxLength={500} placeholder="Прозвища через запятую" onChange={(e) => setAliases(e.target.value)} /></Field><Field label="Пол"><Input value={gender} maxLength={500} onChange={(e) => setGender(e.target.value)} /></Field><Field label="Возраст"><Input value={age} maxLength={500} placeholder="Около 40 лет" onChange={(e) => setAge(e.target.value)} /></Field></div>
+          <Field label="Другие локации"><LinkList addLabel="Добавить локацию" onAdd={() => setLocationRows((rows) => [...rows, { locationId: null, note: "", visibility: "all" }])}>
+            {locationRows.map((row, index) => <LinkRow key={index} onRemove={() => setLocationRows((rows) => rows.filter((_, i) => i !== index))}>
+              <div className="min-w-40 flex-1"><Combobox value={row.locationId !== null ? String(row.locationId) : ""} onChange={(value) => setLocationRows((rows) => rows.map((item, i) => i === index ? { ...item, locationId: Number(value) } : item))} options={unusedOptions(locationOptions, locationRows.map((item) => item.locationId), row.locationId)} placeholder="Локация" searchPlaceholder="Поиск локации…" /></div>
+              <Input className="min-w-32 flex-1" value={row.note} maxLength={500} placeholder="Пояснение" onChange={(e) => setLocationRows((rows) => rows.map((item, i) => i === index ? { ...item, note: e.target.value } : item))} />
+              <MasterOnly checked={row.visibility === "master"} onChange={(checked) => setLocationRows((rows) => rows.map((item, i) => i === index ? { ...item, visibility: checked ? "master" : "all" } : item))} />
+            </LinkRow>)}
+          </LinkList></Field>
+          <Field label="Фракции"><LinkList addLabel="Добавить фракцию" onAdd={() => setFactionRows((rows) => [...rows, { factionId: null, role: "", former: false, visibility: "all" }])}>
+            {factionRows.map((row, index) => <LinkRow key={index} onRemove={() => setFactionRows((rows) => rows.filter((_, i) => i !== index))}>
+              <div className="min-w-40 flex-1"><Combobox value={row.factionId !== null ? String(row.factionId) : ""} onChange={(value) => setFactionRows((rows) => rows.map((item, i) => i === index ? { ...item, factionId: Number(value) } : item))} options={unusedOptions(allFactionOptions, factionRows.map((item) => item.factionId), row.factionId)} placeholder="Фракция" searchPlaceholder="Поиск фракции…" /></div>
+              <Input className="min-w-32 flex-1" value={row.role} maxLength={500} placeholder="Роль во фракции" onChange={(e) => setFactionRows((rows) => rows.map((item, i) => i === index ? { ...item, role: e.target.value } : item))} />
+              <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground"><Checkbox checked={row.former} onCheckedChange={(checked) => setFactionRows((rows) => rows.map((item, i) => i === index ? { ...item, former: checked === true } : item))} />Бывшая</label>
+              <MasterOnly checked={row.visibility === "master"} onChange={(checked) => setFactionRows((rows) => rows.map((item, i) => i === index ? { ...item, visibility: checked ? "master" : "all" } : item))} />
+            </LinkRow>)}
+          </LinkList></Field>
+          <div className="grid gap-3 sm:grid-cols-2"><Field label="Внешность"><Textarea value={appearance} className="min-h-20" maxLength={300_000} onChange={(e) => setAppearance(e.target.value)} /></Field><Field label="Характер"><Textarea value={personality} className="min-h-20" maxLength={300_000} onChange={(e) => setPersonality(e.target.value)} /></Field></div>
+          <Field label="События"><LinkList addLabel="Добавить событие" onAdd={() => setEventRows((rows) => [...rows, { eventId: null, note: "", visibility: "all" }])}>
+            {eventRows.map((row, index) => <LinkRow key={index} onRemove={() => setEventRows((rows) => rows.filter((_, i) => i !== index))}>
+              <div className="min-w-40 flex-1"><Combobox value={row.eventId !== null ? String(row.eventId) : ""} onChange={(value) => setEventRows((rows) => rows.map((item, i) => i === index ? { ...item, eventId: Number(value) } : item))} options={unusedOptions(eventOptions, eventRows.map((item) => item.eventId), row.eventId)} placeholder="Событие" searchPlaceholder="Поиск события…" /></div>
+              <Input className="min-w-32 flex-1" value={row.note} maxLength={500} placeholder="Участие персонажа" onChange={(e) => setEventRows((rows) => rows.map((item, i) => i === index ? { ...item, note: e.target.value } : item))} />
+              <MasterOnly checked={row.visibility === "master"} onChange={(checked) => setEventRows((rows) => rows.map((item, i) => i === index ? { ...item, visibility: checked ? "master" : "all" } : item))} />
+            </LinkRow>)}
+          </LinkList></Field>
+          <Field label="Связанные персонажи"><LinkList addLabel="Добавить связь" onAdd={() => setRelationshipRows((rows) => [...rows, { characterId: null, label: "", reverseLabel: "", visibility: "all" }])}>
+            {relationshipRows.map((row, index) => <LinkRow key={index} onRemove={() => setRelationshipRows((rows) => rows.filter((_, i) => i !== index))}>
+              <div className="min-w-40 flex-1"><Combobox value={row.characterId !== null ? String(row.characterId) : ""} onChange={(value) => setRelationshipRows((rows) => rows.map((item, i) => i === index ? { ...item, characterId: Number(value) } : item))} options={unusedOptions(characterOptions, relationshipRows.map((item) => item.characterId), row.characterId)} placeholder="Персонаж" searchPlaceholder="Поиск персонажа…" /></div>
+              <Input className="min-w-32 flex-1" value={row.label} maxLength={500} placeholder="Связь: друг, наставник…" onChange={(e) => setRelationshipRows((rows) => rows.map((item, i) => i === index ? { ...item, label: e.target.value } : item))} />
+              <Input className="min-w-32 flex-1" value={row.reverseLabel} maxLength={500} placeholder="Обратная связь" onChange={(e) => setRelationshipRows((rows) => rows.map((item, i) => i === index ? { ...item, reverseLabel: e.target.value } : item))} />
+              <MasterOnly checked={row.visibility === "master"} onChange={(checked) => setRelationshipRows((rows) => rows.map((item, i) => i === index ? { ...item, visibility: checked ? "master" : "all" } : item))} />
+            </LinkRow>)}
+          </LinkList></Field>
+          <div className="space-y-2 rounded-md border p-3">
+            <Label className="text-xs">Мастерский блок</Label>
+            <Field label="Заметки мастера"><Textarea value={masterNotes} className="min-h-20" maxLength={300_000} onChange={(e) => setMasterNotes(e.target.value)} /></Field>
+            <div className="grid gap-1 pt-1 sm:grid-cols-3">{characterHiddenFields.map((field) => <label key={field} className="flex min-h-7 cursor-pointer items-center gap-2 text-xs"><Checkbox checked={hiddenFields.includes(field)} onCheckedChange={(checked) => setHiddenFields((fields) => checked === true ? [...fields, field] : fields.filter((item) => item !== field))} />{HIDDEN_FIELD_LABELS[field]}</label>)}</div>
+            <p className="text-[10px] text-muted-foreground">Заметки и отмеченные поля видны только мастеру.</p>
+          </div>
+        </> : <Field label="Фракция"><Combobox value={factionId ? String(factionId) : "none"} onChange={(value) => setFactionId(value === "none" ? null : Number(value))} options={factionOptions} placeholder="Выберите фракцию" /></Field>}
       </> : null}
       {type === "event" ? <>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4"><Field label="День"><Input value={day} onChange={(e) => setDay(e.target.value)} /></Field><Field label="Месяц"><Input value={month} onChange={(e) => setMonth(e.target.value)} /></Field><Field label="Год"><Input value={year} onChange={(e) => setYear(e.target.value)} /></Field><Field label="Эра"><Select value={era} onValueChange={(value) => setEra(value as "before" | "after")}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="before">ДО</SelectItem><SelectItem value="after">ПО</SelectItem></SelectContent></Select></Field></div>
@@ -204,3 +321,21 @@ function ImagePasteField({ label, value, onChange, compact = false }: { label: s
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) { return <div className="space-y-1.5"><Label className="text-xs">{label}</Label>{children}</div>; }
+
+/** Обёртка списка связей с кнопкой добавления строки. */
+function LinkList({ addLabel, onAdd, children }: { addLabel: string; onAdd: () => void; children: React.ReactNode }) {
+  return <div className="space-y-2">{children}<Button type="button" variant="outline" size="sm" onClick={onAdd}><Plus className="size-3.5" /> {addLabel}</Button></div>;
+}
+
+/** Строка связи: цель, пояснения, переключатели и удаление. */
+function LinkRow({ onRemove, children }: { onRemove: () => void; children: React.ReactNode }) {
+  return <div className="flex flex-wrap items-center gap-2 rounded-md border p-2">
+    {children}
+    <Button type="button" variant="ghost" size="sm" aria-label="Удалить строку" onClick={onRemove}><Trash2 className="size-3.5" /></Button>
+  </div>;
+}
+
+/** Переключатель видимости строки связи «Только мастеру». */
+function MasterOnly({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
+  return <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground"><Checkbox checked={checked} onCheckedChange={(value) => onChange(value === true)} />Только мастеру</label>;
+}

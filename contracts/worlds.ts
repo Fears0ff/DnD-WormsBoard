@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { mediaKeySchema } from "./game";
-import type { WorldCharacterCardDto } from "./worldCharacterProfiles";
+import {
+  worldCharacterProfileFieldsSchema,
+  worldCharacterProfileUpdateSchema,
+  type WorldCharacterCardDto,
+} from "./worldCharacterProfiles";
 
 export const worldEntityTypes = ["territory", "region", "city", "place", "character", "faction", "event"] as const;
 export type WorldEntityType = (typeof worldEntityTypes)[number];
@@ -88,6 +92,8 @@ export const worldEntityFieldsSchema = z.object({
 export const worldEntityCreateInputSchema = worldEntityFieldsSchema.extend({
   worldId: idSchema,
   type: z.enum(worldEntityTypes),
+  /** Профиль карточки персонажа; учитывается только для type === "character". */
+  characterProfile: worldCharacterProfileFieldsSchema.optional(),
 });
 export type WorldEntityCreateInput = z.infer<typeof worldEntityCreateInputSchema>;
 
@@ -110,6 +116,8 @@ export const worldEntityUpdateInputSchema = z.object({
   mapKeys: z.array(mediaKeySchema).max(3).optional(),
   characterIds: z.array(idSchema).max(500).optional(),
   visibility: z.enum(["all", "master"]).optional(),
+  /** Отсутствие — профиль не меняется; частичные поля обновляют указанное. */
+  characterProfile: worldCharacterProfileUpdateSchema.optional(),
 });
 export type WorldEntityUpdateInput = z.infer<typeof worldEntityUpdateInputSchema>;
 

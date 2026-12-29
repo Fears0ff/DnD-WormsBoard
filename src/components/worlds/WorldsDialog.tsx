@@ -154,7 +154,7 @@ function WorldView({ worldId, me }: { worldId: number; me: UserDto }) {
       <div className="hidden min-h-0 overflow-y-auto rounded-md border lg:block">{selectedEntityId ? <EntityDetailsPanel entityId={selectedEntityId} me={me} onEdit={(entity) => setEditor({ type: entity.type, entity })} onDeleted={() => setSelectedEntityId(null)} onSelectEntity={setSelectedEntityId} /> : <EmptyDetails />}</div>
     </div>
     {selectedEntityId ? <div className="rounded-md border p-3 lg:hidden"><EntityDetailsPanel entityId={selectedEntityId} me={me} onEdit={(entity) => setEditor({ type: entity.type, entity })} onDeleted={() => setSelectedEntityId(null)} onSelectEntity={setSelectedEntityId} /></div> : null}
-    {editor ? <WorldEntityDialog world={meta.world} type={editor.type} entity={editor.entity} onClose={() => setEditor(null)} onSaved={(id) => { setSelectedEntityId(id); setEditor(null); }} /> : null}
+    {editor ? <WorldEntityDialog world={meta.world} type={editor.type} entity={editor.entity} isMaster={me.gameRole === "master"} onClose={() => setEditor(null)} onSaved={(id) => { setSelectedEntityId(id); setEditor(null); }} /> : null}
     {isMaster ? <><WorldPermissionsDialog open={permissionsOpen} onOpenChange={setPermissionsOpen} world={meta.world} permissions={meta.permissions} /><WorldWikiImportDialog open={importOpen} onOpenChange={setImportOpen} world={meta.world} /><WorldSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} world={meta.world} /></> : null}
   </section>;
 }
