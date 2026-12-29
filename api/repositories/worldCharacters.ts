@@ -1,0 +1,151 @@
+import { and, eq, or } from "drizzle-orm";
+import type { DbHandle } from "../../db/connection";
+import {
+  worldCharacterFactions,
+  worldCharacterHiddenFields,
+  worldCharacterLocations,
+  worldCharacterProfiles,
+  worldCharacterRelationships,
+  worldEventCharacters,
+  type WorldCharacterFactionRow,
+  type WorldCharacterLocationRow,
+  type WorldCharacterProfileRow,
+  type WorldCharacterRelationshipRow,
+  type WorldEventCharacterRow,
+} from "../../db/schema";
+import type { WorldVisibility } from "../../contracts/worlds";
+
+/**
+ * Карточка персонажа энциклопедии: профиль, скрытые поля и связи.
+ * Только SQL — проверки мира, типов и прав остаются в worldService.
+ * Удаление самой записи чистит все связи каскадом FK (ON DELETE CASCADE).
+ */
+
+/* ------------------------------ профиль ------------------------------ */
+
+export function getCharacterProfileRow(db: DbHandle, characterId: number): WorldCharacterProfileRow | undefined {
+  return db.select().from(worldCharacterProfiles).where(eq(worldCharacterProfiles.entityId, characterId)).get();
+}
+
+/** Отсутствие строки трактуется как пустой профиль старой записи. */
+export function upsertCharacterProfileRow(
+  db: DbHandle,
+  characterId: number,
+  patch: Partial<Omit<WorldCharacterProfileRow, "entityId">>,
+): void {
+  db.insert(worldCharacterProfiles)
+    .values({ entityId: characterId, ...patch })
+    .onConflictDoUpdate({ target: worldCharacterProfiles.entityId, set: patch })
+    .run();
+}
+
+/* ---------------------------- скрытые поля ---------------------------- */
+
+export function listCharacterHiddenFields(db: DbHandle, characterId: number): string[] {
+  return db.select({ field: worldCharacterHiddenFields.field })
+    .from(worldCharacterHiddenFields)
+    .where(eq(worldCharacterHiddenFields.characterId, characterId))
+    .all()
+    .map((row) => row.field);
+}
+
+export function replaceCharacterHiddenFields(db: DbHandle, characterId: number, fields: string[]): void {
+  db.delete(worldCharacterHiddenFields).where(eq(worldCharacterHiddenFields.characterId, characterId)).run();
+  if (fields.length) {
+    db.insert(worldCharacterHiddenFields).values(fields.map((field) => ({ characterId, field }))).run();
+  }
+}
+
+/* ----------------------------- локации ----------------------------- */
+
+export function listCharacterLocationRows(db: DbHandle, characterId: number): WorldCharacterLocationRow[] {
+  return db.select().from(worldCharacterLocations).where(eq(worldCharacterLocations.characterId, characterId)).all();
+}
+
+export function replaceCharacterLocationRows(
+  db: DbHandle,
+  characterId: number,
+  rows: { locationId: number; note: string; visibility: WorldVisibility }[],
+): void {
+  db.delete(worldCharacterLocations).where(eq(worldCharacterLocations.characterId, characterId)).run();
+  if (rows.length) {
+    db.insert(worldCharacterLocations).values(rows.map((row) => ({ characterId, ...row }))).run();
+  }
+}
+
+/* ------------------------------ фракции ------------------------------ */
+
+export function listCharacterFactionRows(db: DbHandle, characterId: number): WorldCharacterFactionRow[] {
+  return db.select().from(worldCharacterFactions).where(eq(worldCharacterFactions.characterId, characterId)).all();
+}
+
+export function replaceCharacterFactionRows(
+  db: DbHandle,
+  characterId: number,
+  rows: { factionId: number; role: string; former: boolean; visibility: WorldVisibility }[],
+): void {
+  db.delete(worldCharacterFactions).where(eq(worldCharacterFactions.characterId, characterId)).run();
+  if (rows.length) {
+    db.insert(worldCharacterFactions).values(rows.map((row) => ({ characterId, ...row }))).run();
+  }
+}
+
+/* -------------------- участие в событиях (по персонажу) -------------------- */
+
+export function listCharacterEventRows(db: DbHandle, characterId: number): WorldEventCharacterRow[] {
+  return db.select().from(worldEventCharacters).where(eq(worldEventCharacters.characterId, characterId)).all();
+}
+
+/** Перезаписывает только строки этого персонажа; состав других участников не трогает. */
+export function replaceCharacterEventRows(
+  db: DbHandle,
+  characterId: number,
+  rows: { eventId: number; note: string; visibility: WorldVisibility }[],
+): void {
+  db.delete(worldEventCharacters).where(eq(worldEventCharacters.characterId, characterId)).run();
+  if (rows.length) {
+    db.insert(worldEventCharacters).values(rows.map((row) => ({ characterId, ...row }))).run();
+  }
+}
+
+/* ------------------------------ связи ------------------------------ */
+
+export function listCharacterRelationshipRows(db: DbHandle, characterId: number): WorldCharacterRelationshipRow[] {
+  return db.select().from(worldCharacterRelationships)
+    .where(or(
+      eq(worldCharacterRelationships.leftCharacterId, characterId),
+      eq(worldCharacterRelationships.rightCharacterId, characterId),
+    ))
+    .all();
+}
+
+/**
+ * Сохраняет пару в нормализованном виде (left < right): при редактировании
+ * с другой стороны обновляется та же строка, подписи переставляются.
+ */
+export function upsertRelationshipRow(db: DbHandle, input: {
+  characterId: number;
+  otherId: number;
+  label: string;
+  reverseLabel: string;
+  visibility: WorldVisibility;
+}): void {
+  const leftId = Math.min(input.characterId, input.otherId);
+  const rightId = Math.max(input.characterId, input.otherId);
+  const leftLabel = input.characterId === leftId ? input.label : input.reverseLabel;
+  const rightLabel = input.characterId === rightId ? input.label : input.reverseLabel;
+  db.insert(worldCharacterRelationships)
+    .values({ leftCharacterId: leftId, rightCharacterId: rightId, leftLabel, rightLabel, visibility: input.visibility })
+    .onConflictDoUpdate({
+      target: [worldCharacterRelationships.leftCharacterId, worldCharacterRelationships.rightCharacterId],
+      set: { leftLabel, rightLabel, visibility: input.visibility },
+    })
+    .run();
+}
+
+export function deleteRelationshipRow(db: DbHandle, firstId: number, secondId: number): void {
+  db.delete(worldCharacterRelationships).where(and(
+    eq(worldCharacterRelationships.leftCharacterId, Math.min(firstId, secondId)),
+    eq(worldCharacterRelationships.rightCharacterId, Math.max(firstId, secondId)),
+  )).run();
+}

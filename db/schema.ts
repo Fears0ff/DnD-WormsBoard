@@ -446,8 +446,71 @@ export const worldEventCharacters = sqliteTable(
   {
     eventId: integer("event_id").notNull().references(() => worldEntities.id, { onDelete: "cascade" }),
     characterId: integer("character_id").notNull().references(() => worldEntities.id, { onDelete: "cascade" }),
+    /** Пояснение участия персонажа в событии. */
+    note: text("note").notNull().default(""),
+    visibility: text("visibility", { enum: ["all", "master"] }).notNull().default("all"),
   },
   (t) => [primaryKey({ columns: [t.eventId, t.characterId] }), index("world_event_character_idx").on(t.characterId)],
+);
+
+/** Дополнительные поля карточки персонажа; общие поля остаются в world_entities. */
+export const worldCharacterProfiles = sqliteTable("world_character_profiles", {
+  entityId: integer("entity_id").primaryKey().references(() => worldEntities.id, { onDelete: "cascade" }),
+  aliases: text("aliases").notNull().default(""),
+  gender: text("gender").notNull().default(""),
+  age: text("age").notNull().default(""),
+  appearance: text("appearance").notNull().default(""),
+  personality: text("personality").notNull().default(""),
+  /** Всегда скрыт от немастеров, независимо от hidden_fields. */
+  masterNotes: text("master_notes").notNull().default(""),
+});
+
+/** Поля карточки, скрытые мастером от игроков (имена из characterHiddenFields). */
+export const worldCharacterHiddenFields = sqliteTable(
+  "world_character_hidden_fields",
+  {
+    characterId: integer("character_id").notNull().references(() => worldEntities.id, { onDelete: "cascade" }),
+    field: text("field").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.characterId, t.field] })],
+);
+
+/** Дополнительные локации персонажа; основная остаётся в world_entities.parent_id. */
+export const worldCharacterLocations = sqliteTable(
+  "world_character_locations",
+  {
+    characterId: integer("character_id").notNull().references(() => worldEntities.id, { onDelete: "cascade" }),
+    locationId: integer("location_id").notNull().references(() => worldEntities.id, { onDelete: "cascade" }),
+    note: text("note").notNull().default(""),
+    visibility: text("visibility", { enum: ["all", "master"] }).notNull().default("all"),
+  },
+  (t) => [primaryKey({ columns: [t.characterId, t.locationId] }), index("world_character_locations_location_idx").on(t.locationId)],
+);
+
+/** Членство персонажа во фракциях — единственный источник; faction_id — совместимая проекция. */
+export const worldCharacterFactions = sqliteTable(
+  "world_character_factions",
+  {
+    characterId: integer("character_id").notNull().references(() => worldEntities.id, { onDelete: "cascade" }),
+    factionId: integer("faction_id").notNull().references(() => worldEntities.id, { onDelete: "cascade" }),
+    role: text("role").notNull().default(""),
+    former: integer("former", { mode: "boolean" }).notNull().default(false),
+    visibility: text("visibility", { enum: ["all", "master"] }).notNull().default("all"),
+  },
+  (t) => [primaryKey({ columns: [t.characterId, t.factionId] }), index("world_character_factions_faction_idx").on(t.factionId)],
+);
+
+/** Двусторонняя связь персонажей: пара нормализована (left < right), подпись у каждой стороны своя. */
+export const worldCharacterRelationships = sqliteTable(
+  "world_character_relationships",
+  {
+    leftCharacterId: integer("left_character_id").notNull().references(() => worldEntities.id, { onDelete: "cascade" }),
+    rightCharacterId: integer("right_character_id").notNull().references(() => worldEntities.id, { onDelete: "cascade" }),
+    leftLabel: text("left_label").notNull().default(""),
+    rightLabel: text("right_label").notNull().default(""),
+    visibility: text("visibility", { enum: ["all", "master"] }).notNull().default("all"),
+  },
+  (t) => [primaryKey({ columns: [t.leftCharacterId, t.rightCharacterId] }), index("world_character_relationships_right_idx").on(t.rightCharacterId)],
 );
 
 export const worldPermissions = sqliteTable(
@@ -467,6 +530,11 @@ export const worldPermissions = sqliteTable(
 export type WorldRow = typeof worlds.$inferSelect;
 export type WorldEntityRow = typeof worldEntities.$inferSelect;
 export type WorldPermissionRow = typeof worldPermissions.$inferSelect;
+export type WorldCharacterProfileRow = typeof worldCharacterProfiles.$inferSelect;
+export type WorldCharacterLocationRow = typeof worldCharacterLocations.$inferSelect;
+export type WorldCharacterFactionRow = typeof worldCharacterFactions.$inferSelect;
+export type WorldCharacterRelationshipRow = typeof worldCharacterRelationships.$inferSelect;
+export type WorldEventCharacterRow = typeof worldEventCharacters.$inferSelect;
 
 export type UserRow = typeof users.$inferSelect;
 export type InviteRow = typeof invites.$inferSelect;
