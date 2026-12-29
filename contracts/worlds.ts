@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { mediaKeySchema } from "./game";
+import type { WorldCharacterCardDto } from "./worldCharacterProfiles";
 
 export const worldEntityTypes = ["territory", "region", "city", "place", "character", "faction", "event"] as const;
 export type WorldEntityType = (typeof worldEntityTypes)[number];
@@ -235,6 +236,8 @@ export interface WorldEntityReferenceDto {
 /** Подробности одной записи: сама запись, видимые родитель/фракция и связи. */
 export interface WorldEntityDetailsDto {
   entity: WorldEntityDto;
+  /** Заполняется только после серверной фильтрации полей карточки персонажа. */
+  characterProfile?: WorldCharacterCardDto;
   parent: WorldEntityReferenceDto | null;
   faction: WorldEntityReferenceDto | null;
   /** Цепочка видимых предков от корня до ближайшего родителя (хлебные крошки). */

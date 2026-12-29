@@ -21,6 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { WorldEntityDialog } from "./WorldEntityDialog";
+import { WorldCharacterCard } from "./WorldCharacterCard";
 import { WorldPermissionsDialog } from "./WorldPermissionsDialog";
 import { WorldWikiImportDialog } from "./WorldWikiImportDialog";
 import { useDebouncedValue, useWorldEntities } from "./worldQueries";
@@ -150,9 +151,9 @@ function WorldView({ worldId, me }: { worldId: number; me: UserDto }) {
     </div>
     <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(280px,0.9fr)_minmax(0,1.1fr)]">
       <div className="min-h-0 overflow-hidden rounded-md border"><EntityList key={tab} worldId={worldId} tab={tab} search={search} selectedId={selectedEntityId} onSelect={setSelectedEntityId} /></div>
-      <div className="hidden min-h-0 overflow-y-auto rounded-md border lg:block">{selectedEntityId ? <EntityDetailsPanel entityId={selectedEntityId} me={me} onEdit={(entity) => setEditor({ type: entity.type, entity })} onDeleted={() => setSelectedEntityId(null)} /> : <EmptyDetails />}</div>
+      <div className="hidden min-h-0 overflow-y-auto rounded-md border lg:block">{selectedEntityId ? <EntityDetailsPanel entityId={selectedEntityId} me={me} onEdit={(entity) => setEditor({ type: entity.type, entity })} onDeleted={() => setSelectedEntityId(null)} onSelectEntity={setSelectedEntityId} /> : <EmptyDetails />}</div>
     </div>
-    {selectedEntityId ? <div className="rounded-md border p-3 lg:hidden"><EntityDetailsPanel entityId={selectedEntityId} me={me} onEdit={(entity) => setEditor({ type: entity.type, entity })} onDeleted={() => setSelectedEntityId(null)} /></div> : null}
+    {selectedEntityId ? <div className="rounded-md border p-3 lg:hidden"><EntityDetailsPanel entityId={selectedEntityId} me={me} onEdit={(entity) => setEditor({ type: entity.type, entity })} onDeleted={() => setSelectedEntityId(null)} onSelectEntity={setSelectedEntityId} /></div> : null}
     {editor ? <WorldEntityDialog world={meta.world} type={editor.type} entity={editor.entity} onClose={() => setEditor(null)} onSaved={(id) => { setSelectedEntityId(id); setEditor(null); }} /> : null}
     {isMaster ? <><WorldPermissionsDialog open={permissionsOpen} onOpenChange={setPermissionsOpen} world={meta.world} permissions={meta.permissions} /><WorldWikiImportDialog open={importOpen} onOpenChange={setImportOpen} world={meta.world} /><WorldSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} world={meta.world} /></> : null}
   </section>;
@@ -210,18 +211,19 @@ function EntityRow({ entity, selected, onSelect }: { entity: WorldEntityDto; sel
 }
 
 /** Панель подробностей записи: отдельный серверный запрос с опросом. */
-export function EntityDetailsPanel({ entityId, me, onEdit, onDeleted }: {
+export function EntityDetailsPanel({ entityId, me, onEdit, onDeleted, onSelectEntity }: {
   entityId: number; me: UserDto;
   onEdit: (entity: WorldEntityDto) => void; onDeleted: () => void;
+  onSelectEntity?: (id: number) => void;
 }) {
   const detailsQuery = trpc.worlds.getEntity.useQuery({ id: entityId }, { retry: 1, refetchInterval: 4000, refetchOnWindowFocus: true });
   if (detailsQuery.isLoading) return <p className="flex items-center justify-center gap-2 p-6 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> Загрузка записи…</p>;
   if (detailsQuery.isError || !detailsQuery.data) return <div className="p-6 text-center"><p className="text-xs text-destructive-foreground">{trpcErrorMessage(detailsQuery.error, "Запись недоступна")}</p><Button variant="outline" size="sm" className="mt-2" onClick={() => void detailsQuery.refetch()}>Повторить</Button></div>;
   const details = detailsQuery.data;
-  return <EntityDetails details={details} me={me} onEdit={() => onEdit(details.entity)} onDeleted={onDeleted} />;
+  return <EntityDetails details={details} me={me} onEdit={() => onEdit(details.entity)} onDeleted={onDeleted} onSelectEntity={onSelectEntity} />;
 }
 
-export function EntityDetails({ details, me, onEdit, onDeleted }: { details: WorldEntityDetailsDto; me: UserDto; onEdit: () => void; onDeleted: () => void }) {
+export function EntityDetails({ details, me, onEdit, onDeleted, onSelectEntity }: { details: WorldEntityDetailsDto; me: UserDto; onEdit: () => void; onDeleted: () => void; onSelectEntity?: (id: number) => void }) {
   const entity = details.entity;
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [rejectOpen, setRejectOpen] = useState(false);
@@ -232,17 +234,19 @@ export function EntityDetails({ details, me, onEdit, onDeleted }: { details: Wor
   const related = details.related;
   const action = (callback: () => void, success: string) => ({ onSuccess: () => { callback(); invalidateWorlds(); toast.success(success); }, onError: (error: unknown) => toast.error(trpcErrorMessage(error, "Действие не выполнено")) });
   return <div className="space-y-4 p-4">
-    <div className="flex flex-wrap items-start gap-2"><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="text-base font-semibold">{entity.name}</h3><Badge variant="outline">{WORLD_TYPE_LABELS[entity.type]}</Badge>{entity.reviewStatus !== "published" ? <Badge variant="secondary">{STATUS_LABELS[entity.reviewStatus]}</Badge> : null}{entity.visibility === "master" ? <Badge variant="secondary">Только мастеру</Badge> : null}</div><p className="mt-1 text-[11px] text-muted-foreground">Автор: {entity.authorName}</p></div>
+    <div className="flex flex-wrap items-start gap-2"><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2">{entity.type !== "character" ? <><h3 className="text-base font-semibold">{entity.name}</h3><Badge variant="outline">{WORLD_TYPE_LABELS[entity.type]}</Badge></> : null}{entity.reviewStatus !== "published" ? <Badge variant="secondary">{STATUS_LABELS[entity.reviewStatus]}</Badge> : null}{entity.visibility === "master" ? <Badge variant="secondary">Только мастеру</Badge> : null}</div><p className="mt-1 text-[11px] text-muted-foreground">Автор: {entity.authorName}</p></div>
       {entity.canEdit ? <Button size="sm" variant="outline" className="ui-hover gap-1" onClick={onEdit}><Pencil className="size-3.5" /> Изменить</Button> : null}
       {entity.reviewStatus !== "published" && entity.isMine ? <Button size="sm" className="ui-hover gap-1" disabled={submit.isPending} onClick={() => submit.mutate({ id: entity.id }, action(() => undefined, "Отправлено на ревью"))}><Send className="size-3.5" /> На ревью</Button> : null}
       {entity.canDelete ? <Button size="sm" variant="ghost" className="ui-hover text-destructive-foreground" onClick={() => { if (window.confirm(`Удалить «${entity.name}»?`)) remove.mutate({ id: entity.id }, action(onDeleted, "Запись удалена")); }} aria-label="Удалить"><Trash2 className="size-4" /></Button> : null}
     </div>
     {entity.reviewStatus === "rejected" && entity.reviewComment ? <div className="rounded-md border border-destructive p-3 text-xs"><b>Комментарий ревью:</b> {entity.reviewComment}</div> : null}
+    {entity.type === "character" ? <WorldCharacterCard details={details} onOpenImage={setLightbox} onSelectEntity={onSelectEntity} /> : <>
     {entity.imageKey ? <button type="button" onClick={() => setLightbox(entity.imageKey)} className="ui-hover block max-w-full overflow-hidden rounded-md border hover:border-primary"><img src={boardImageUrl(entity.imageKey)} alt={entity.name} className="max-h-64 max-w-full object-contain" /></button> : null}
     {entity.mapKeys.length ? <div><p className="mb-2 text-xs font-medium">Карты</p><div className="grid grid-cols-3 gap-2">{entity.mapKeys.map((key) => <button type="button" key={key} onClick={() => setLightbox(key)} className="ui-hover overflow-hidden rounded border hover:border-primary"><img src={boardImageUrl(key)} alt={`Карта: ${entity.name}`} className="h-24 w-full object-cover" /></button>)}</div></div> : null}
     {entity.description ? <p className="whitespace-pre-wrap text-sm leading-6">{entity.description}</p> : <p className="text-xs text-muted-foreground">Описание пока не добавлено.</p>}
     <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">{entity.race ? <Meta label="Раса" value={entity.race} /> : null}{entity.role ? <Meta label="Роль" value={entity.role} /> : null}{entity.statusText ? <Meta label="Статус" value={entity.statusText} /> : null}{entity.type === "event" ? <><Meta label="Дата" value={`${entity.day || "—"} ${entity.month || ""} ${entity.year || "—"} ${entity.era === "before" ? "ДО" : "ПО"}`} /></> : null}{details.parent ? <Meta label="Локация" value={details.parent.name} /> : null}{details.faction ? <Meta label="Фракция" value={details.faction.name} /> : null}</dl>
     {related.length ? <p className="text-xs text-muted-foreground">Связанных записей внутри: {related.length}</p> : null}
+    </>}
     {me.gameRole === "master" && entity.reviewStatus === "review" ? <div className="space-y-2 border-t pt-3"><Label className="text-xs">Видимость после утверждения</Label><Select value={visibility} onValueChange={(value) => setVisibility(value as "all" | "master")}><SelectTrigger size="sm" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Все пользователи</SelectItem><SelectItem value="master">Только мастер</SelectItem></SelectContent></Select><div className="flex gap-2"><Button size="sm" className="gap-1" disabled={approve.isPending} onClick={() => approve.mutate({ id: entity.id, visibility }, action(() => undefined, "Запись утверждена"))}><Check className="size-4" /> Утвердить</Button><Button size="sm" variant="outline" onClick={() => setRejectOpen(true)}><X className="size-4" /> Отклонить</Button></div></div> : null}
     <Dialog open={!!lightbox} onOpenChange={(open) => !open && setLightbox(null)}><DialogContent className="max-w-[90vw] sm:max-w-5xl"><DialogTitle className="sr-only">{entity.name}</DialogTitle>{lightbox ? <img src={boardImageUrl(lightbox)} alt={entity.name} className="max-h-[80dvh] w-full object-contain" /> : null}</DialogContent></Dialog>
     <RejectDialog open={rejectOpen} onOpenChange={setRejectOpen} entityId={entity.id} />

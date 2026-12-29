@@ -201,3 +201,47 @@
 .wbc-tile > .wbc-star { position: absolute; top: 8px; right: 8px; }
 @container (max-width: 780px) { .wbc-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } .wbc-pick:nth-child(even) .wbc-options { left: auto; right: 0; } }
 @container (max-width: 570px) { .wbc-split { grid-template-columns: 1fr; } .wbc-index { max-height: 30vh; } }
+
+/* Полная карточка персонажа мира. */
+.wbc-character-card { container-type: inline-size; color: #eee; min-width: 0; }
+.wbc-card-hero { display: grid; grid-template-columns: minmax(110px, 30%) minmax(0, 1fr); gap: 20px; align-items: start; }
+.wbc-card-portrait { position: relative; aspect-ratio: 4 / 5; border: 1px solid #2a3a5c; border-radius: 10px; overflow: hidden; background: #16213e; }
+.wbc-card-portrait-button { padding: 0; width: 100%; height: 100%; display: block; border-radius: 0; }
+.wbc-card-portrait-button img, .wbc-card-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.wbc-card-placeholder { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #6d80a8; }
+.wbc-card-placeholder span { font-size: clamp(24px, 5vw, 42px); font-weight: 600; }
+.wbc-card-placeholder small { font-size: 11px; }
+.wbc-card-portrait-lock { position: absolute; right: 6px; top: 6px; padding: 4px; background: #16213e; border-radius: 4px; pointer-events: none; }
+.wbc-card-identity { min-width: 0; }
+.wbc-card-name { color: #d4e2ff; font-weight: 600; font-size: clamp(20px, 3vw, 28px); line-height: 1.2; margin-bottom: 10px; overflow-wrap: anywhere; }
+.wbc-card-role { color: #aab8d8; margin-bottom: 12px; font-size: 14px; overflow-wrap: anywhere; }
+.wbc-card-meta { display: grid; gap: 0; margin: 0; }
+.wbc-card-meta-row { display: grid; grid-template-columns: minmax(88px, 34%) minmax(0, 1fr); gap: 10px; padding: 8px 0; border-bottom: 1px solid #2a3a5c; align-items: start; font-size: 13px; }
+.wbc-card-meta-row dt { color: #aab8d8; }
+.wbc-card-meta-row dd { min-width: 0; margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.wbc-card-summary { margin-top: 16px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+.wbc-card-section, .wbc-card-master { border-top: 1px solid #2a3a5c; margin-top: 24px; padding-top: 18px; min-width: 0; }
+.wbc-card-section h4, .wbc-card-master summary { color: #d4e2ff; font-weight: 600; font-size: 15px; margin-bottom: 10px; }
+.wbc-card-body-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.65; }
+.wbc-card-master { border: 1px solid #2a3a5c; border-radius: 8px; padding: 14px; background: #16213e; }
+.wbc-card-master summary { cursor: pointer; margin: 0; }
+.wbc-card-master[open] summary { margin-bottom: 10px; }
+.wbc-card-reference { display: inline; }
+.wbc-card-ref-button { height: auto; padding: 0; color: #7fc9ff; display: inline; white-space: normal; text-align: left; font-size: inherit; overflow-wrap: anywhere; vertical-align: baseline; }
+.wbc-card-lock { width: 13px; height: 13px; color: #aab8d8; display: inline-block; vertical-align: -2px; margin-left: 5px; }
+.wbc-card-portrait-lock .wbc-card-lock { margin-left: 0; }
+.wbc-card-stack { display: grid; gap: 9px; list-style: none; margin: 0; padding: 0; }
+.wbc-card-stack li { min-width: 0; overflow-wrap: anywhere; }
+.wbc-card-stack small, .wbc-card-relation-text small { display: block; color: #aab8d8; font-size: 12px; white-space: pre-wrap; margin-top: 2px; }
+.wbc-card-former { margin-left: 7px; color: #aab8d8; font-size: 11px; }
+.wbc-card-relations { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 8px; }
+.wbc-card-relation { display: flex; align-items: center; justify-content: flex-start; gap: 10px; min-width: 0; height: auto; min-height: 62px; padding: 8px 10px; border: 1px solid #2a3a5c; border-radius: 8px; background: #1e2a4a; white-space: normal; text-align: left; }
+.wbc-card-relation:hover { background: #2a3f66; }
+.wbc-card-avatar { width: 38px; height: 46px; border-radius: 5px; overflow: hidden; background: #16213e; color: #6d80a8; flex: 0 0 38px; display: grid; place-items: center; }
+.wbc-card-relation-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.wbc-card-relation-text strong { color: #d4e2ff; font-weight: 600; }
+@container (max-width: 420px) {
+  .wbc-card-hero { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .wbc-card-portrait { width: min(45%, 160px); }
+  .wbc-card-meta-row { grid-template-columns: minmax(84px, 31%) minmax(0, 1fr); }
+}

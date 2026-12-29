@@ -99,7 +99,7 @@ function WorldBrowser({ world, me }: { world: WorldDto; me: UserDto }) {
   const children = details?.related.filter((entity) => locationTypes.has(entity.type)) ?? [];
   const detailsContent = detailsQuery.isLoading ? <div className="wiki-loading"><Loader2 className="animate-spin" /> Загрузка записи…</div>
     : detailsQuery.isError || !details ? <div className="wiki-loading"><p>{trpcErrorMessage(detailsQuery.error, "Запись недоступна")}</p><Button className="mt-4" onClick={() => void detailsQuery.refetch()}>Повторить</Button></div>
-    : <div className="wiki-detail"><EntityDetails details={details} me={me} onEdit={() => setEditor({ type: details.entity.type, entity: details.entity })} onDeleted={() => setSelectedId(null)} /></div>;
+    : <div className="wiki-detail"><EntityDetails details={details} me={me} onEdit={() => setEditor({ type: details.entity.type, entity: details.entity })} onDeleted={() => setSelectedId(null)} onSelectEntity={setSelectedId} /></div>;
 
   return <>
     <div className="wiki-subheader">
