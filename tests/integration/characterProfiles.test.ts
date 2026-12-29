@@ -363,4 +363,47 @@ describe("character profiles", () => {
       teardownTempDb(db);
     }
   });
+
+  it("скрытые поля маскируются в общем DTO: списки, детали, селекторы", async () => {
+    const db = useTempDb();
+    try {
+      const master = await registerUser("master");
+      const { caller } = await newContext(master.cookie);
+      const world = await caller.worlds.create({ name: "Мир", comment: "", chronologyName: "Хроника", zeroYearName: "Начало" });
+      const territory = await caller.worlds.createEntity({ worldId: world.id, type: "territory", name: "Край" });
+      const region = await caller.worlds.createEntity({ worldId: world.id, type: "region", name: "Холмы", parentId: territory.id });
+      const city = await caller.worlds.createEntity({ worldId: world.id, type: "city", name: "Город", parentId: region.id });
+      const character = await caller.worlds.createEntity({
+        worldId: world.id, type: "character", name: "Монах", race: "Эльф",
+        summary: "Кратко", description: "Биография", statusText: "Жив", parentId: city.id,
+      });
+      replaceCharacterHiddenFields(db.db, character.id, ["race", "summary", "description", "statusText", "imageKey", "parentId"]);
+
+      const invite = await caller.invites.create({});
+      const player = await registerUser("player", "password-123", undefined, invite.code);
+      const { caller: playerCaller } = await newContext(player.cookie);
+
+      const masterList = await caller.worlds.listEntities({ worldId: world.id, types: ["character"], page: 1, limit: 50 });
+      expect(masterList.items[0]).toMatchObject({ race: "Эльф", summary: "Кратко", parentId: city.id });
+
+      const playerList = await playerCaller.worlds.listEntities({ worldId: world.id, types: ["character"], page: 1, limit: 50 });
+      expect(playerList.items[0]).toMatchObject({
+        race: "", summary: "", description: "", statusText: "", imageKey: null, parentId: null,
+      });
+
+      const playerDetails = await playerCaller.worlds.getEntity({ id: character.id });
+      expect(playerDetails.parent).toBeNull();
+      expect(playerDetails.ancestors).toEqual([]);
+
+      const playerOptions = await playerCaller.worlds.listOptions({ worldId: world.id, types: ["character"] });
+      expect(playerOptions[0]).toMatchObject({ id: character.id, parentId: null });
+
+      // Мастеру детали приходят без маскирования.
+      const masterDetails = await caller.worlds.getEntity({ id: character.id });
+      expect(masterDetails.parent?.id).toBe(city.id);
+      expect(masterDetails.ancestors.map((item) => item.id)).toEqual([territory.id, region.id, city.id]);
+    } finally {
+      teardownTempDb(db);
+    }
+  });
 });

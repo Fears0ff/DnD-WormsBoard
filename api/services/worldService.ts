@@ -60,6 +60,7 @@ import {
   listCharacterHiddenFields,
   listCharacterLocationRows,
   listCharacterRelationshipRows,
+  listHiddenFieldsFor,
   replaceCharacterEventRows,
   replaceCharacterFactionRows,
   replaceCharacterHiddenFields,
@@ -174,6 +175,7 @@ class EntityDtoAssembler {
   private readonly rowsById = new Map<number, WorldEntityRow | null>();
   private mapKeys = new Map<number, string[]>();
   private eventCharacters = new Map<number, number[]>();
+  private hiddenFields = new Map<number, string[]>();
   private authors = new Map<number, string>();
   private readonly permissions = new Map<number, WorldPermissionRow[]>();
   private readonly scopes = new Map<number, Array<number | null>>();
@@ -194,6 +196,13 @@ class EntityDtoAssembler {
       db,
       rows.filter((row) => row.type === "event").map((row) => row.id),
     );
+    // Скрытые поля персонажей — для маскирования общего DTO немастеру.
+    if (user.gameRole !== "master") {
+      assembler.hiddenFields = listHiddenFieldsFor(
+        db,
+        rows.filter((row) => row.type === "character").map((row) => row.id),
+      );
+    }
     // Связанные записи (родители, фракции, участники) — одним запросом.
     const referenceIds = new Set<number>();
     for (const row of rows) {
@@ -260,25 +269,29 @@ class EntityDtoAssembler {
     const characterIds = row.type === "event"
       ? (this.eventCharacters.get(row.id) ?? []).filter((id) => this.visibleReference(id) !== null)
       : [];
+    // Маскирование скрытых полей карточки персонажа в общем DTO:
+    // скрытое не попадает в списки, превью и Network у немастера.
+    const hidden = new Set(row.type === "character" ? (this.hiddenFields.get(row.id) ?? []) : []);
+    const masked = (field: CharacterHiddenField): boolean => hidden.has(field);
     return {
       id: row.id,
       worldId: row.worldId,
       type: row.type,
-      parentId: this.visibleReference(row.parentId),
+      parentId: masked("parentId") ? null : this.visibleReference(row.parentId),
       factionId: this.visibleReference(row.factionId),
       authorId: row.authorId,
       authorName: this.authors.get(row.authorId) ?? `Пользователь #${row.authorId}`,
       name: row.name,
-      summary: row.summary,
-      description: row.description,
-      race: row.race,
-      role: row.role,
-      statusText: row.statusText,
+      summary: masked("summary") ? "" : row.summary,
+      description: masked("description") ? "" : row.description,
+      race: masked("race") ? "" : row.race,
+      role: masked("role") ? "" : row.role,
+      statusText: masked("statusText") ? "" : row.statusText,
       day: row.day,
       month: row.month,
       year: row.year,
       era: row.era,
-      imageKey: row.imageKey,
+      imageKey: masked("imageKey") ? null : row.imageKey,
       mapKeys: this.mapKeys.get(row.id) ?? [],
       characterIds,
       reviewStatus: row.reviewStatus,
@@ -623,11 +636,15 @@ export function getWorldEntityDetails(
       ? { id: target.id, name: target.name, type: target.type, parentId: target.parentId }
       : null;
   };
+  // Скрытая основная локация персонажа не раскрывается ни напрямую, ни
+  // цепочкой предков в хлебных крошках.
+  const hidesParent = row.type === "character" && user.gameRole !== "master"
+    && listCharacterHiddenFields(db, row.id).includes("parentId");
   // Цепочка предков для хлебных крошек: от корня вниз до ближайшего
   // родителя. Невидимый предок обрывает цепочку (как и в reference()).
   const ancestors: WorldEntityReferenceDto[] = [];
   const seen = new Set<number>([row.id]);
-  let cursor = reference(row.parentId);
+  let cursor = hidesParent ? null : reference(row.parentId);
   while (cursor && !seen.has(cursor.id)) {
     ancestors.unshift(cursor);
     seen.add(cursor.id);
@@ -637,7 +654,7 @@ export function getWorldEntityDetails(
   return {
     entity: assembler.toDto(row),
     ...(row.type === "character" ? { characterProfile: characterProfileDto(db, user, row) } : {}),
-    parent: reference(row.parentId),
+    parent: hidesParent ? null : reference(row.parentId),
     faction: reference(row.factionId),
     ancestors,
     related: relatedRows.map((item) => assembler.toDto(item)),
@@ -650,12 +667,18 @@ export function listWorldOptions(
   input: WorldOptionsInput,
 ): WorldEntityReferenceDto[] {
   requireWorld(db, input.worldId);
-  return listWorldEntityOptions(db, {
+  const rows = listWorldEntityOptions(db, {
     worldId: input.worldId,
     types: input.types,
     reviewStatus: input.publishedOnly ? "published" : undefined,
     visibility: visibilityCondition(user),
   });
+  if (user.gameRole === "master") return rows;
+  // Скрытая основная локация персонажа не светится даже id в селекторах.
+  const hidden = listHiddenFieldsFor(db, rows.filter((row) => row.type === "character").map((row) => row.id));
+  return rows.map((row) =>
+    (hidden.get(row.id) ?? []).includes("parentId") ? { ...row, parentId: null } : row
+  );
 }
 
 export function createWorld(db: AppDatabase, user: UserRow, input: {

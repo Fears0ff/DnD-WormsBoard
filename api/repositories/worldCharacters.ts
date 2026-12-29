@@ -1,4 +1,4 @@
-import { and, eq, or } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 import type { DbHandle } from "../../db/connection";
 import {
   worldCharacterFactions,
@@ -54,6 +54,21 @@ export function replaceCharacterHiddenFields(db: DbHandle, characterId: number, 
   if (fields.length) {
     db.insert(worldCharacterHiddenFields).values(fields.map((field) => ({ characterId, field }))).run();
   }
+}
+
+/** Пакетная загрузка скрытых полей для маскирования общего DTO (без N+1). */
+export function listHiddenFieldsFor(db: DbHandle, characterIds: number[]): Map<number, string[]> {
+  const result = new Map<number, string[]>();
+  if (!characterIds.length) return result;
+  const rows = db.select({ characterId: worldCharacterHiddenFields.characterId, field: worldCharacterHiddenFields.field })
+    .from(worldCharacterHiddenFields).where(inArray(worldCharacterHiddenFields.characterId, characterIds))
+    .all();
+  for (const row of rows) {
+    const list = result.get(row.characterId);
+    if (list) list.push(row.field);
+    else result.set(row.characterId, [row.field]);
+  }
+  return result;
 }
 
 /* ----------------------------- локации ----------------------------- */
