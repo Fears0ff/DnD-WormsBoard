@@ -15,14 +15,12 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { invalidateWorlds, WORLD_TYPE_LABELS } from "./WorldsDialog";
+import { geoBreadcrumb, geoChainAfterSelect, LOCATION_CHAIN, restoreGeoChain } from "@/lib/geoChain";
 
 const locations = new Set<WorldEntityType>(["territory", "region", "city", "place"]);
 const allowedParents: Partial<Record<WorldEntityType, WorldEntityType[]>> = {
   region: ["territory"], city: ["region"], place: ["city", "region"], character: ["city", "place"], event: ["city", "place"],
 };
-
-/** Уровни географии от корня вниз — основа каскадного выбора локации. */
-const LOCATION_CHAIN: WorldEntityType[] = ["territory", "region", "city", "place"];
 
 /** Глубина каскада географии для типа записи: 0 — выбора локации нет. */
 function chainDepth(type: WorldEntityType): number {
@@ -110,8 +108,8 @@ export function WorldEntityDialog({ world, type: initialType, entity, isMaster, 
     ...factions.map((item) => ({ value: String(item.id), label: item.name })),
   ];
 
-  // Каскад географии: каждый уровень фильтруется выбранным родителем —
-  // регионы только выбранной территории, города только выбранного региона.
+  // Каскад географии: поиск сквозной по всему уровню (без фильтра родителем),
+  // при выборе найденного элемента предки подтягиваются автоматически.
   const depth = chainDepth(type);
   const activeChain = chain.slice(0, depth);
   // При редактировании разворачиваем parentId записи в каскад, когда
@@ -119,35 +117,47 @@ export function WorldEntityDialog({ world, type: initialType, entity, isMaster, 
   const [chainEntityId, setChainEntityId] = useState<number | undefined>(undefined);
   if (entity && optionsQuery.data && chainEntityId !== entity.id) {
     setChainEntityId(entity.id);
-    const byId = new Map(optionsQuery.data.map((item) => [item.id, item]));
-    const restored: (number | null)[] = [null, null, null, null];
-    const seen = new Set<number>();
-    let cursor = entity.parentId !== null ? byId.get(entity.parentId) : undefined;
-    while (cursor && !seen.has(cursor.id)) {
-      seen.add(cursor.id);
-      const level = LOCATION_CHAIN.indexOf(cursor.type);
-      if (level >= 0) restored[level] = cursor.id;
-      cursor = cursor.parentId !== null ? byId.get(cursor.parentId) : undefined;
-    }
-    setChain(restored);
+    setChain(restoreGeoChain(optionsQuery.data, entity.parentId));
   }
   const parentId = type === "character" || type === "event"
     ? activeChain[3] ?? activeChain[2] ?? null
     : depth > 0 ? activeChain[depth - 1] : null;
+  // Подписи вариантов с путём предков («Город · Регион · Территория»):
+  // отличает одноимённые локации и даёт поиску находить вложенные записи
+  // по имени родителя. Мемоизацию делает React Compiler, ручной useMemo
+  // здесь ломает его проверку preserve-manual-memoization.
+  const geoLabels = new Map(entities.map((item) => [item.id, geoBreadcrumb(entities, item.id)]));
   const selectLevel = (level: number, value: string) => {
-    setChain((prev) => {
-      const next = prev.slice();
-      next[level] = value === "none" ? null : Number(value);
-      // Смена уровня сбрасывает все нижележащие — фильтрация сохраняется.
-      for (let i = level + 1; i < next.length; i += 1) next[i] = null;
-      return next;
-    });
+    if (value === "none") {
+      // Снятие выбора очищает уровень и все нижележащие, предки остаются.
+      setChain((prev) => {
+        const next = prev.slice();
+        for (let i = level; i < next.length; i += 1) next[i] = null;
+        return next;
+      });
+      return;
+    }
+    // Выбор элемента: предки подтягиваются автоматически, нижние уровни сброшены.
+    setChain(geoChainAfterSelect(entities, level, Number(value)));
   };
-  const levelOptions = (level: number): ComboboxOption[] => {
+  // Пункт снятия выбора; на обязательном последнем уровне его нет.
+  const noneOption = (level: number): ComboboxOption[] => {
     const required = level === depth - 1 && parentRequired;
+    return required ? [] : [{ value: "none", label: level === 0 && !parentRequired ? "Без локации" : "Не выбрано" }];
+  };
+  // Результаты сквозного поиска: все записи уровня с путём предков.
+  const levelOptions = (level: number): ComboboxOption[] => [
+    ...noneOption(level),
+    ...entities
+      .filter((item) => item.type === LOCATION_CHAIN[level] && item.id !== entity?.id)
+      .map((item) => ({ value: String(item.id), label: geoLabels.get(item.id) ?? item.name })),
+  ];
+  // «Полочный» список при пустом вводе — старое поведение каскада: уровень
+  // фильтруется выбранным родителем, до выбора родителя список пуст.
+  const levelIdleOptions = (level: number): ComboboxOption[] => {
     const blocked = level > 0 && activeChain[level - 1] === null;
     return [
-      ...(required ? [] : [{ value: "none", label: level === 0 && !parentRequired ? "Без локации" : "Не выбрано" }]),
+      ...noneOption(level),
       ...(blocked ? [] : entities
         .filter((item) => item.type === LOCATION_CHAIN[level] && item.id !== entity?.id
           && (level === 0 || item.parentId === activeChain[level - 1]))
@@ -222,7 +232,7 @@ export function WorldEntityDialog({ world, type: initialType, entity, isMaster, 
     <div className="min-h-0 flex-1 overflow-y-auto pr-3"><div className="space-y-4 pb-2">
       {!entity ? <Field label="Тип записи"><Select value={type} onValueChange={(value) => { setType(value as WorldEntityType); setChain([null, null, null, null]); }}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent>{Object.entries(WORLD_TYPE_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></Field> : null}
       <Field label="Название"><Input autoFocus value={name} maxLength={160} onChange={(e) => setName(e.target.value)} /></Field>
-      {depth > 0 ? <Field label={type === "character" || type === "event" ? "География (город или место)" : "Родительская локация"}><div className="grid gap-3 sm:grid-cols-2">{LOCATION_CHAIN.slice(0, depth).map((levelType, level) => <div key={levelType} className="space-y-1"><Label className="text-[11px] text-muted-foreground">{WORLD_TYPE_LABELS[levelType]}</Label><Combobox value={activeChain[level] !== null ? String(activeChain[level]) : "none"} onChange={(value) => selectLevel(level, value)} options={levelOptions(level)} placeholder={WORLD_TYPE_LABELS[levelType]} searchPlaceholder={`Поиск: ${WORLD_TYPE_LABELS[levelType].toLowerCase()}…`} /></div>)}</div></Field> : null}
+      {depth > 0 ? <Field label={type === "character" || type === "event" ? "География (город или место)" : "Родительская локация"}><div className="grid gap-3 sm:grid-cols-2">{LOCATION_CHAIN.slice(0, depth).map((levelType, level) => <div key={levelType} className="space-y-1"><Label className="text-[11px] text-muted-foreground">{WORLD_TYPE_LABELS[levelType]}</Label><Combobox value={activeChain[level] !== null ? String(activeChain[level]) : "none"} onChange={(value) => selectLevel(level, value)} options={levelOptions(level)} idleOptions={levelIdleOptions(level)} placeholder={WORLD_TYPE_LABELS[levelType]} searchPlaceholder={`Поиск: ${WORLD_TYPE_LABELS[levelType].toLowerCase()}…`} /></div>)}</div></Field> : null}
       <Field label="Краткое описание"><Input value={summary} maxLength={500} placeholder="Пара строк на карточку-превью" onChange={(e) => setSummary(e.target.value)} /></Field>
       <Field label="Описание"><Textarea value={description} onChange={(e) => setDescription(e.target.value)} className="min-h-28" maxLength={300_000} /></Field>
       {type === "character" ? <>
