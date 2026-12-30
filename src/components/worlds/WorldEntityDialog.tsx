@@ -12,7 +12,6 @@ import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { invalidateWorlds, WORLD_TYPE_LABELS } from "./WorldsDialog";
@@ -219,7 +218,8 @@ export function WorldEntityDialog({ world, type: initialType, entity, isMaster, 
 
   return <Dialog open onOpenChange={(open) => !open && onClose()}><DialogContent className="flex max-h-[90dvh] max-w-[calc(100vw-1rem)] flex-col sm:max-w-3xl">
     <DialogHeader><DialogTitle className="text-sm">{entity ? `Изменить: ${entity.name}` : "Новая запись"}</DialogTitle><DialogDescription className="text-xs">{entity ? "Изменения общей записи сохранятся отдельным черновиком до ревью." : "Запись сохранится как личный черновик, видимый вам и мастеру."}</DialogDescription></DialogHeader>
-    <ScrollArea className="min-h-0 flex-1 pr-3"><div className="space-y-4 pb-2">
+    {/* Обычный div с overflow вместо ScrollArea: в диалоге с max-h (без фиксированной высоты) Radix-вьюпорт не всегда получает ограниченную высоту и прокрутка пропадает. */}
+    <div className="min-h-0 flex-1 overflow-y-auto pr-3"><div className="space-y-4 pb-2">
       {!entity ? <Field label="Тип записи"><Select value={type} onValueChange={(value) => { setType(value as WorldEntityType); setChain([null, null, null, null]); }}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent>{Object.entries(WORLD_TYPE_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></Field> : null}
       <Field label="Название"><Input autoFocus value={name} maxLength={160} onChange={(e) => setName(e.target.value)} /></Field>
       {depth > 0 ? <Field label={type === "character" || type === "event" ? "География (город или место)" : "Родительская локация"}><div className="grid gap-3 sm:grid-cols-2">{LOCATION_CHAIN.slice(0, depth).map((levelType, level) => <div key={levelType} className="space-y-1"><Label className="text-[11px] text-muted-foreground">{WORLD_TYPE_LABELS[levelType]}</Label><Combobox value={activeChain[level] !== null ? String(activeChain[level]) : "none"} onChange={(value) => selectLevel(level, value)} options={levelOptions(level)} placeholder={WORLD_TYPE_LABELS[levelType]} searchPlaceholder={`Поиск: ${WORLD_TYPE_LABELS[levelType].toLowerCase()}…`} /></div>)}</div></Field> : null}
@@ -275,7 +275,7 @@ export function WorldEntityDialog({ world, type: initialType, entity, isMaster, 
       <ImagePasteField label={type === "character" ? "Портрет" : "Изображение"} value={imageKey} onChange={setImageKey} />
       {locations.has(type) ? <div className="space-y-2"><Label className="text-xs">Карты (до 3)</Label>{mapKeys.map((key, index) => <div key={key} className="flex items-center gap-2"><img src={boardImageUrl(key)} alt="Карта" className="h-16 w-24 rounded border object-cover" /><Button type="button" variant="outline" size="sm" onClick={() => setMapKeys((keys) => keys.filter((_, i) => i !== index))}><Trash2 className="size-3.5" /> Убрать</Button></div>)}{mapKeys.length < 3 ? <ImagePasteField label="Добавить карту" value={null} onChange={(key) => { if (key) setMapKeys((keys) => [...new Set([...keys, key])]); }} compact /> : null}</div> : null}
       <Field label="Видимость после публикации"><Select value={visibility} onValueChange={(value) => setVisibility(value as "all" | "master")}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Все пользователи</SelectItem><SelectItem value="master">Только мастер</SelectItem></SelectContent></Select></Field>
-    </div></ScrollArea>
+    </div></div>
     <DialogFooter><Button variant="outline" onClick={onClose}>Отмена</Button><Button disabled={pending || !name.trim() || (parentRequired && !parentId)} onClick={save}>{pending ? "Сохранение…" : "Сохранить"}</Button></DialogFooter>
   </DialogContent></Dialog>;
 }
