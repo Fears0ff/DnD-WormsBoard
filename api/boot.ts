@@ -68,9 +68,20 @@ app.use("/api/trpc/*", async (c) => {
   } catch {
     headers.set("x-dnd-client-ip", "unknown");
   }
+  // Build the request from primitives (url + init), NOT `new Request(raw, …)`:
+  // on the dev server (@hono/vite-dev-server) the global Request class is
+  // overridden, so undici's constructor no longer recognises `raw` as a
+  // Request instance and tries to parse it as a URL string
+  // (`TypeError: Failed to parse URL from [object Request]`).
+  const src = c.req.raw;
+  const init: RequestInit & { duplex?: "half" } = { method: src.method, headers };
+  if (src.method !== "GET" && src.method !== "HEAD") {
+    init.body = src.body;
+    init.duplex = "half";
+  }
   return fetchRequestHandler({
     endpoint: "/api/trpc",
-    req: new Request(c.req.raw, { headers }),
+    req: new Request(src.url, init),
     router: appRouter,
     createContext,
   });
