@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useDebouncedValue, useWorldEntities, type WorldEntityFilter, type WorldEntityPage } from "./worldQueries";
+import { geoBreadcrumb, geoChainAfterSelect } from "@/lib/geoChain";
 
 const PAGE_LIMIT = 50;
 
@@ -43,9 +44,14 @@ const initials = (name: string) =>
 /** Пункт выпадающего списка фильтра: вариант локации либо сброс уровня. */
 type PickerItem = { id: number; name: string } | "reset";
 
-/** Комбобокс одного уровня географии: живой поиск по вариантам, выбор только из списка. */
-function LocationPicker({ options, level, value, onChange }: {
+/**
+ * Комбобокс одного уровня географии: при пустом вводе — «полочный» список
+ * options, отфильтрованный родителем; при вводе — сквозной поиск по
+ * searchOptions (весь уровень мира, подписи с путём предков).
+ */
+function LocationPicker({ options, searchOptions, level, value, onChange }: {
   options: { id: number; name: string }[];
+  searchOptions: { id: number; name: string; label: string }[];
   level: number;
   value?: number;
   onChange: (id?: number) => void;
@@ -53,8 +59,14 @@ function LocationPicker({ options, level, value, onChange }: {
   const listId = useId();
   const [term, setTerm] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
-  const current = options.find((option) => option.id === value);
-  const matches = options.filter((option) => option.name.toLowerCase().includes((term ?? "").toLowerCase()));
+  // Выбранное значение может прийти из сквозного поиска — ищем в обоих списках;
+  // в поле показываем чистое имя, путь предков виден только в выпадающем списке.
+  const current = options.find((option) => option.id === value)
+    ?? searchOptions.find((option) => option.id === value);
+  const source = term ? searchOptions : options;
+  const needle = (term ?? "").toLowerCase();
+  const matches = source.filter((option) => option.name.toLowerCase().includes(needle)
+    || ("label" in option && typeof option.label === "string" && option.label.toLowerCase().includes(needle)));
   // При пустом вводе первым пунктом идёт сброс уровня («Все территории» и т.п.).
   const items: PickerItem[] = term === "" ? ["reset", ...matches] : matches;
   const isOpen = term !== null;
@@ -143,7 +155,7 @@ function LocationPicker({ options, level, value, onChange }: {
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => pick(index)}
             >
-              {item.name}
+              {"label" in item && typeof item.label === "string" ? item.label : item.name}
             </div>
           ))}
           {!items.length ? <small>Нет совпадений</small> : null}
@@ -224,6 +236,12 @@ export function WorldCharacters({ worldId, userId, onSelect }: WorldCharactersPr
     options.filter((item) =>
       item.type === LOCATION_TYPES[level] && (level === 0 || item.parentId === scope[level - 1])
     ));
+  // Сквозной поиск уровня: все записи мира этого уровня, label — путь
+  // предков («Город · Регион · Территория»), name — чистое имя для поля.
+  const levelSearchOptions = LEVEL_LABELS.map((_, level) =>
+    options
+      .filter((item) => item.type === LOCATION_TYPES[level])
+      .map((item) => ({ id: item.id, name: item.name, label: geoBreadcrumb(options, item.id) })));
   const cityOptions = options
     .filter((item) => item.type === "city")
     .sort((a, b) => a.name.localeCompare(b.name, "ru"));
@@ -376,11 +394,17 @@ export function WorldCharacters({ worldId, userId, onSelect }: WorldCharactersPr
             <LocationPicker
               key={label}
               options={levelOptions[index]}
+              searchOptions={levelSearchOptions[index]}
               level={index}
               value={scope[index]}
               onChange={(id) => setScope((prev) => {
-                const next = prev.slice(0, index);
-                if (id !== undefined) next[index] = id;
+                if (id === undefined) return prev.slice(0, index);
+                // Выбор из сквозного поиска: предки подтягиваются в цепочку.
+                const chain = geoChainAfterSelect(options, index, id);
+                const next: number[] = [];
+                chain.slice(0, index + 1).forEach((selectedId, levelIndex) => {
+                  if (selectedId !== null) next[levelIndex] = selectedId;
+                });
                 return next;
               })}
             />

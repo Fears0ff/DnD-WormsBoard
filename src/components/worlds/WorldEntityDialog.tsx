@@ -186,12 +186,19 @@ export function WorldEntityDialog({ world, type: initialType, entity, isMaster, 
     })));
   }
   // Варианты строк связей: без дублей внутри списка и без самоссылки.
+  // Локации — с путём предков, чтобы различать одноимённые («Таверна» в трёх городах).
   const locationOptions = entities.filter((item) => locations.has(item.type) && item.id !== entity?.id)
-    .map((item) => ({ value: String(item.id), label: item.name }));
+    .map((item) => ({ value: String(item.id), label: geoLabels.get(item.id) ?? item.name }));
   const allFactionOptions = factions.map((item) => ({ value: String(item.id), label: item.name }));
   const eventOptions = entities.filter((item) => item.type === "event")
     .map((item) => ({ value: String(item.id), label: item.name }));
-  const characterOptions = characters.map((item) => ({ value: String(item.id), label: item.name }));
+  // Персонажи — с локацией в подписи, чтобы различать одноимённых
+  // (справочный DTO отдаёт только имя и родителя, роли здесь нет).
+  const byId = new Map(entities.map((item) => [item.id, item]));
+  const characterOptions = characters.map((item) => {
+    const parentName = item.parentId !== null ? byId.get(item.parentId)?.name : undefined;
+    return { value: String(item.id), label: parentName ? `${item.name} · ${parentName}` : item.name };
+  });
   const unusedOptions = (options: ComboboxOption[], used: (number | null)[], current: number | null): ComboboxOption[] =>
     options.filter((option) => Number(option.value) === current || !used.includes(Number(option.value)));
 
