@@ -295,3 +295,18 @@ export interface WorldWikiImportResultDto {
   attachedImages: number;
   skippedImages: string[];
 }
+
+export const worldLinkedCharactersInputSchema = z.object({
+  id: idSchema,
+  page: z.number().int().min(1).max(1_000_000).default(1),
+  limit: z.number().int().min(1).max(50).default(12),
+});
+
+export type WorldLinkedCharactersInput = z.infer<typeof worldLinkedCharactersInputSchema>;
+
+export interface WorldLinkedCharacterDto {
+  id: number;
+  name: string;
+  characterPrivate: boolean;
+  links: { label: string; privateLink: boolean }[];
+}

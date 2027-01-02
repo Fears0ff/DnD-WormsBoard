@@ -12,6 +12,8 @@ import type {
   WorldEntityListResultDto,
   WorldCharacterGroupDto,
   WorldCharacterGroupsInput,
+  WorldLinkedCharactersInput,
+  WorldLinkedCharacterDto,
   WorldEntityReferenceDto,
   WorldEntityUpdateInput,
   WorldMetaDto,
@@ -59,6 +61,7 @@ import {
   getCharacterProfileRow,
   listCharacterEventRows,
   listCharacterFactionRows,
+  linkedCharacterPage,
   listCharacterHiddenFields,
   listCharacterLocationRows,
   listCharacterRelationshipRows,
@@ -668,7 +671,7 @@ export function getWorldEntityDetails(
 
   // Связи повторяют прежнюю клиентскую логику карточки записи:
   //   - дочерние локации (parentId = запись);
-  //   - для фракции — все её записи, иначе — персонажи этой локации;
+  //   - персонажи загружаются отдельно с учётом видимости связей и пагинации;
   //   - события в этой локации и события с участием этой записи.
   const relatedConditions: SQL[] = [
     and(
@@ -680,14 +683,6 @@ export function getWorldEntityDetails(
       eq(worldEntitiesTable.parentId, row.id),
     )!,
   ];
-  if (row.type === "faction") {
-    relatedConditions.push(eq(worldEntitiesTable.factionId, row.id));
-  } else {
-    relatedConditions.push(and(
-      eq(worldEntitiesTable.parentId, row.id),
-      eq(worldEntitiesTable.type, "character"),
-    )!);
-  }
   const participantEventIds = listEventIdsByCharacter(db, row.id);
   if (participantEventIds.length) {
     relatedConditions.push(inArray(worldEntitiesTable.id, participantEventIds));
@@ -1536,4 +1531,37 @@ export async function exportWorldWiki(
     images: images.length,
     skippedImages,
   };
+}
+
+export function listLinkedCharacters(db: DbHandle, user: UserRow, input: WorldLinkedCharactersInput) {
+  const target = requireVisibleEntity(db, input.id, user);
+  const faction = target.type === "faction";
+  if (!faction && !locationTypes.has(target.type)) notFound();
+  const isMaster = user.gameRole === "master";
+  const { rows, total } = linkedCharacterPage(
+    db, target, visibilityCondition(user), isMaster, input.page, input.limit,
+  );
+  const items = rows.map((row): WorldLinkedCharacterDto => {
+    const links: WorldLinkedCharacterDto["links"] = [];
+    if (faction) {
+      const role = row.role?.trim();
+      links.push({
+        label: row.former ? (role ? `Ранее — ${role}` : "Бывший участник") : role || "Участник",
+        privateLink: row.membershipVisibility === "master",
+      });
+    } else {
+      if (row.parentId === target.id && (isMaster || row.hiddenParent === null)) {
+        links.push({ label: "Основная локация", privateLink: row.hiddenParent !== null });
+      }
+      if (row.locationVisibility) {
+        const note = row.note?.trim();
+        links.push({
+          label: !note || note === "Дополнительная" ? "Дополнительная локация" : note,
+          privateLink: row.locationVisibility === "master",
+        });
+      }
+    }
+    return { id: row.id, name: row.name, characterPrivate: row.visibility === "master", links };
+  });
+  return { items, total };
 }

@@ -245,3 +245,20 @@
   .wbc-card-portrait { width: min(45%, 160px); }
   .wbc-card-meta-row { grid-template-columns: minmax(84px, 31%) minmax(0, 1fr); }
 }
+
+/* Обратные связи в карточках мира и в узкой панели редактора. */
+.wiki-linked { border-top: 1px solid #2a3a5c; padding-top: 14px; container-type: inline-size; }
+.wiki-linked h3 { font-weight: 600; color: #d4e2ff; }
+.wiki-linked h3 span, .wiki-linked > div { color: #aab8d8; font-size: .85rem; }
+.wiki-linked ul { display: grid; gap: 6px; margin: 10px 0; padding: 0; list-style: none; }
+.wiki-linked li { min-width: 0; }
+.wiki-linked li button { width: 100%; height: 100%; min-height: 48px; display: flex; justify-content: space-between; padding: 10px 12px; text-align: left; white-space: normal; background: #16213e; color: #aab8d8; }
+.wiki-linked li button:is(:hover, :focus-visible) { background: #2a3f66; color: #eee; }
+.wiki-linked li button > span { min-width: 0; overflow-wrap: anywhere; }
+.wiki-linked strong { color: #7fc9ff; }
+.wiki-linked li span span { display: block; font-size: .83rem; font-weight: 400; }
+.wiki-linked small { display: inline-block; margin-left: 6px; padding: 1px 5px; background: #2a3a5c; color: #d4e2ff; border-radius: 4px; }
+.wiki-linked > div { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex-wrap: wrap; }
+@container (min-width: 540px) {
+  .wiki-linked ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

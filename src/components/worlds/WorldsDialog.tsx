@@ -231,7 +231,6 @@ export function EntityDetails({ details, me, onEdit, onDeleted, onSelectEntity }
   const submit = trpc.worlds.submitReview.useMutation();
   const approve = trpc.worlds.approve.useMutation();
   const remove = trpc.worlds.removeEntity.useMutation();
-  const related = details.related;
   const action = (callback: () => void, success: string) => ({ onSuccess: () => { callback(); invalidateWorlds(); toast.success(success); }, onError: (error: unknown) => toast.error(trpcErrorMessage(error, "Действие не выполнено")) });
   return <div className="space-y-4 p-4">
     <div className="flex flex-wrap items-start gap-2"><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2">{entity.type !== "character" ? <><h3 className="text-base font-semibold">{entity.name}</h3><Badge variant="outline">{WORLD_TYPE_LABELS[entity.type]}</Badge></> : null}{entity.reviewStatus !== "published" ? <Badge variant="secondary">{STATUS_LABELS[entity.reviewStatus]}</Badge> : null}{entity.visibility === "master" ? <Badge variant="secondary">Только мастеру</Badge> : null}</div><p className="mt-1 text-[11px] text-muted-foreground">Автор: {entity.authorName}</p></div>
@@ -245,7 +244,7 @@ export function EntityDetails({ details, me, onEdit, onDeleted, onSelectEntity }
     {entity.mapKeys.length ? <div><p className="mb-2 text-xs font-medium">Карты</p><div className="grid grid-cols-3 gap-2">{entity.mapKeys.map((key) => <button type="button" key={key} onClick={() => setLightbox(key)} className="ui-hover overflow-hidden rounded border hover:border-primary"><img src={boardImageUrl(key)} alt={`Карта: ${entity.name}`} className="h-24 w-full object-cover" /></button>)}</div></div> : null}
     {entity.description ? <p className="whitespace-pre-wrap text-sm leading-6">{entity.description}</p> : <p className="text-xs text-muted-foreground">Описание пока не добавлено.</p>}
     <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">{entity.race ? <Meta label="Раса" value={entity.race} /> : null}{entity.role ? <Meta label="Роль" value={entity.role} /> : null}{entity.statusText ? <Meta label="Статус" value={entity.statusText} /> : null}{entity.type === "event" ? <><Meta label="Дата" value={`${entity.day || "—"} ${entity.month || ""} ${entity.year || "—"} ${entity.era === "before" ? "ДО" : "ПО"}`} /></> : null}{details.parent ? <Meta label="Локация" value={details.parent.name} /> : null}{details.faction ? <Meta label="Фракция" value={details.faction.name} /> : null}</dl>
-    {related.length ? <p className="text-xs text-muted-foreground">Связанных записей внутри: {related.length}</p> : null}
+    {entity.type === "faction" || locationTypes.has(entity.type) ? <LinkedCharacters key={entity.id} entityId={entity.id} onSelect={onSelectEntity} /> : null}
     </>}
     {me.gameRole === "master" && entity.reviewStatus === "review" ? <div className="space-y-2 border-t pt-3"><Label className="text-xs">Видимость после утверждения</Label><Select value={visibility} onValueChange={(value) => setVisibility(value as "all" | "master")}><SelectTrigger size="sm" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Все пользователи</SelectItem><SelectItem value="master">Только мастер</SelectItem></SelectContent></Select><div className="flex gap-2"><Button size="sm" className="gap-1" disabled={approve.isPending} onClick={() => approve.mutate({ id: entity.id, visibility }, action(() => undefined, "Запись утверждена"))}><Check className="size-4" /> Утвердить</Button><Button size="sm" variant="outline" onClick={() => setRejectOpen(true)}><X className="size-4" /> Отклонить</Button></div></div> : null}
     <Dialog open={!!lightbox} onOpenChange={(open) => !open && setLightbox(null)}><DialogContent className="max-w-[90vw] sm:max-w-5xl"><DialogTitle className="sr-only">{entity.name}</DialogTitle>{lightbox ? <img src={boardImageUrl(lightbox)} alt={entity.name} className="max-h-[80dvh] w-full object-contain" /> : null}</DialogContent></Dialog>
@@ -267,3 +266,44 @@ export function WorldSettingsDialog({ open, onOpenChange, world }: { open: boole
 function Field({ label, children }: { label: string; children: React.ReactNode }) { return <div className="space-y-1.5"><Label className="text-xs">{label}</Label>{children}</div>; }
 function Meta({ label, value }: { label: string; value: string }) { return <div><dt className="text-muted-foreground">{label}</dt><dd className="mt-0.5">{value}</dd></div>; }
 function EmptyDetails() { return <div className="flex h-full min-h-48 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground"><BookOpen className="size-8" /><p className="text-xs">Выберите запись, чтобы увидеть подробности.</p></div>; }
+
+function LinkedCharacters({ entityId, onSelect }: {
+  entityId: number;
+  onSelect?: (id: number) => void;
+}) {
+  const [page, setPage] = useState(1);
+  const limit = 12;
+  // Без поллинга: актуальность обеспечивает invalidateWorlds после мутаций.
+  const query = trpc.worlds.linkedCharacters.useQuery(
+    { id: entityId, page, limit }, { retry: 1 },
+  );
+  if (query.isError) return <div role="alert">
+    Не удалось загрузить связанных персонажей.
+    <Button variant="ghost" size="sm" onClick={() => void query.refetch()}>Повторить</Button>
+  </div>;
+  if (!query.data) return <p role="status">Загружаем персонажей…</p>;
+  const { items, total } = query.data;
+  if (!total && page === 1) return null;
+  const pages = Math.ceil(total / limit);
+  return <section className="wiki-linked" aria-label="Связанные персонажи">
+    <h3>Связанные персонажи <span>({total})</span></h3>
+    <ul>{items.map((person) => <li key={person.id}>
+      <Button variant="ghost" disabled={!onSelect} onClick={() => onSelect?.(person.id)}>
+        <span>
+          <strong>{person.name}</strong>
+          {person.characterPrivate && <small>Только мастеру</small>}
+          {person.links.map((link, index) => <span key={index}>
+            {link.label}{link.privateLink && <small>Закрытая связь</small>}
+          </span>)}
+        </span>
+        <ChevronRight className="size-4 shrink-0" aria-hidden />
+      </Button>
+    </li>)}</ul>
+    {!items.length && <p>Список изменился. Вернитесь на предыдущую страницу.</p>}
+    {(page > 1 || pages > 1) && <div>
+      <Button variant="outline" size="sm" disabled={page === 1} onClick={() => setPage(page - 1)}>Назад</Button>
+      <span aria-live="polite">{page} / {Math.max(page, pages)}</span>
+      <Button variant="outline" size="sm" disabled={page >= pages} onClick={() => setPage(page + 1)}>Далее</Button>
+    </div>}
+  </section>;
+}

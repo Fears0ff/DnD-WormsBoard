@@ -1,4 +1,4 @@
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, asc, count, isNull, isNotNull, type SQL, eq, inArray, or } from "drizzle-orm";
 import type { DbHandle } from "../../db/connection";
 import {
   worldCharacterFactions,
@@ -197,4 +197,54 @@ export function refreshCharacterSearchText(db: DbHandle, characterId: number): v
   ].filter(Boolean).join(" ");
   db.update(worldEntities).set({ searchLower: masterText, searchOpenLower: openText })
     .where(eq(worldEntities.id, characterId)).run();
+}
+
+/**
+ * Обе таблицы уникальны по паре персонаж–цель. Поэтому один персонаж
+ * занимает одну строку даже при совпадении основной и дополнительной связи.
+ * Скрытые связи исключаем до подсчёта и разбиения списка на страницы.
+ */
+export function linkedCharacterPage(
+  db: DbHandle,
+  target: { worldId: number; id: number; type: string },
+  visibility: SQL | undefined,
+  isMaster: boolean,
+  page: number,
+  limit: number,
+) {
+  const members = worldCharacterFactions;
+  const locations = worldCharacterLocations;
+  const hidden = worldCharacterHiddenFields;
+  const characters = worldEntities;
+  const faction = target.type === "faction";
+  const primary = and(eq(characters.parentId, target.id), isMaster ? undefined : isNull(hidden.characterId));
+  // Старый faction_id учитывается только в отсутствие явной записи о членстве.
+  const related = faction
+    ? or(
+      and(isNull(members.characterId), eq(characters.factionId, target.id)),
+      isMaster ? isNotNull(members.characterId) : eq(members.visibility, "all"),
+    )
+    : or(primary, isNotNull(locations.characterId));
+  const condition = and(
+    eq(characters.worldId, target.worldId), eq(characters.type, "character"), visibility, related,
+  );
+  const query = () => db.select({
+    id: characters.id, name: characters.name, visibility: characters.visibility,
+    parentId: characters.parentId, hiddenParent: hidden.characterId,
+    note: locations.note, locationVisibility: locations.visibility,
+    role: members.role, former: members.former, membershipVisibility: members.visibility,
+  }).from(characters)
+    .leftJoin(members, and(
+      eq(members.characterId, characters.id), eq(members.factionId, target.id),
+    ))
+    .leftJoin(locations, and(
+      eq(locations.characterId, characters.id), eq(locations.locationId, target.id),
+      isMaster ? undefined : eq(locations.visibility, "all"),
+    ))
+    .leftJoin(hidden, and(eq(hidden.characterId, characters.id), eq(hidden.field, "parentId")))
+    .where(condition);
+  const total = db.select({ value: count() }).from(query().as("linked")).get()?.value ?? 0;
+  const rows = query().orderBy(asc(characters.name), asc(characters.id))
+    .limit(limit).offset((page - 1) * limit).all();
+  return { rows, total };
 }

@@ -555,3 +555,84 @@ describe("world visibility and permissions", () => {
     expect(regionDetails.entity.authorId).toBe(masterId);
   });
 });
+
+describe("Обратные связи в энциклопедии", () => {
+  it("учитывает бывших участников, старые записи, приватность и страницы без дублей", async () => {
+    const { caller } = await masterCaller();
+    const player = await playerCaller(caller, "reader");
+    const { id: worldId } = await createWorld(caller);
+    const faction = await caller.worlds.createEntity({ worldId, type: "faction", name: "Орден" });
+    const another = await caller.worlds.createEntity({ worldId, type: "faction", name: "Гильдия" });
+    const member = await caller.worlds.createEntity({
+      worldId, type: "character", name: "Бард", factionId: faction.id,
+    });
+    await caller.worlds.updateEntity({
+      id: member.id, expectedVersion: 1, characterProfile: { factions: [
+        { factionId: faction.id, role: "Глашатай", former: true, visibility: "all" },
+        { factionId: another.id, role: "Старшина", former: false, visibility: "all" },
+      ] },
+    });
+    await caller.worlds.createEntity({ worldId, type: "character", name: "Воин", factionId: faction.id });
+    await caller.worlds.createEntity({
+      worldId, type: "character", name: "Маг", factionId: faction.id, visibility: "master",
+    });
+    const spy = await caller.worlds.createEntity({
+      worldId, type: "character", name: "Агент", factionId: faction.id,
+    });
+    await caller.worlds.updateEntity({
+      id: spy.id, expectedVersion: 1, characterProfile: { factions: [
+        { factionId: faction.id, role: "Тайный советник", former: false, visibility: "master" },
+      ] },
+    });
+    const full = await caller.worlds.linkedCharacters({ id: faction.id });
+    expect(full.total).toBe(4);
+    expect(full.items.find((item) => item.id === spy.id)?.links[0].privateLink).toBe(true);
+    const first = await player.caller.worlds.linkedCharacters({ id: faction.id, limit: 1 });
+    expect(first.total).toBe(2);
+    expect(first.items).toMatchObject([{ name: "Бард", links: [{ label: "Ранее — Глашатай" }] }]);
+    const second = await player.caller.worlds.linkedCharacters({ id: faction.id, page: 2, limit: 1 });
+    expect(second.items.map((item) => item.name)).toEqual(["Воин"]);
+    expect((await player.caller.worlds.linkedCharacters({ id: another.id })).items[0].links[0].label).toBe("Старшина");
+    const secret = await caller.worlds.createEntity({ worldId, type: "faction", name: "Тень", visibility: "master" });
+    await expectTrpcError(player.caller.worlds.linkedCharacters({ id: secret.id }), "NOT_FOUND");
+    await expectTrpcError(caller.worlds.linkedCharacters({ id: spy.id }), "NOT_FOUND");
+  });
+
+  it("выводит прямые связи места и не раскрывает закрытые примечания или скрытую основную локацию", async () => {
+    const { caller } = await masterCaller();
+    const { caller: reader } = await playerCaller(caller, "reader");
+    const { id: worldId } = await createWorld(caller);
+    const land = await caller.worlds.createEntity({ worldId, type: "territory", name: "Север" });
+    const region = await caller.worlds.createEntity({ worldId, type: "region", name: "Край", parentId: land.id });
+    const city = await caller.worlds.createEntity({ worldId, type: "city", name: "Порт", parentId: region.id });
+    const place = await caller.worlds.createEntity({ worldId, type: "place", name: "Трактир", parentId: city.id });
+    const owner = await caller.worlds.createEntity({ worldId, type: "character", name: "Хозяин", parentId: place.id });
+    await caller.worlds.updateEntity({
+      id: owner.id, expectedVersion: 1, characterProfile: { locations: [
+        { locationId: place.id, note: "Скрывает беглецов", visibility: "master" },
+        { locationId: region.id, note: "Родной край", visibility: "all" },
+      ] },
+    });
+    const visitor = await caller.worlds.createEntity({ worldId, type: "character", name: "Гость", parentId: city.id });
+    await caller.worlds.updateEntity({
+      id: visitor.id, expectedVersion: 1, characterProfile: { hiddenFields: ["parentId"], locations: [
+        { locationId: place.id, note: "Постоялец", visibility: "all" },
+        { locationId: land.id, note: "Укрытие", visibility: "master" },
+      ] },
+    });
+    const visible = await reader.worlds.linkedCharacters({ id: place.id });
+    expect(visible.total).toBe(2);
+    expect(visible.items).toMatchObject([
+      { name: "Гость", links: [{ label: "Постоялец" }] },
+      { name: "Хозяин", links: [{ label: "Основная локация" }] },
+    ]);
+    const privatePage = await caller.worlds.linkedCharacters({ id: place.id });
+    expect(privatePage.total).toBe(2);
+    expect(privatePage.items[1].links[1]).toEqual({ label: "Скрывает беглецов", privateLink: true });
+    expect((await reader.worlds.linkedCharacters({ id: city.id })).total).toBe(0);
+    expect((await caller.worlds.linkedCharacters({ id: city.id })).total).toBe(1);
+    expect((await reader.worlds.linkedCharacters({ id: land.id })).total).toBe(0);
+    expect((await reader.worlds.linkedCharacters({ id: region.id })).total).toBe(1);
+    expect((await reader.worlds.getEntity({ id: city.id })).related.map((item) => item.id)).toEqual([place.id]);
+  });
+});
